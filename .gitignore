@@ -22,4 +22,5 @@ build/
 .DS_Store
 Thumbs.db
 serial_debug*.txt
+serial_live*.txt
 *.log

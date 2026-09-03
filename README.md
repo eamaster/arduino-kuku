@@ -1,6 +1,6 @@
 # Kuku Mega 1280 Wi-Fi Emotion Display
 
-An autonomous, networked emotion display for Kuku powered by an **Arduino Mega 1280**, a **Nokia 5110 (PCD8544) 84×48 LCD**, and an **ESP-01 (ESP8266) Wi-Fi modem** running ESP-AT firmware.
+An autonomous, networked emotion display for Kuku powered by an **Arduino Mega 1280**, a **Nokia 5110 (PCD8544) 84×48 LCD**, and an **ESP-01 (ESP8266) Wi-Fi modem** running factory ESP-AT firmware.
 
 Designed to operate completely standalone (without tethering to a PC) and integrate seamlessly with **OpenClaw** over **MQTT**.
 
@@ -15,25 +15,28 @@ Designed to operate completely standalone (without tethering to a PC) and integr
    - [Nokia 5110 LCD Wiring](#nokia-5110-lcd-wiring)
    - [Resistor Divider Reference](#resistor-divider-reference)
 3. [Project Directory Structure](#project-directory-structure)
-4. [Security & Secrets Management (Private Repo Rules)](#security--secrets-management-private-repo-rules)
+4. [Security & Secrets Management](#security--secrets-management)
 5. [Firmware Architecture (KukuMega)](#firmware-architecture-kukumega)
    - [Component Breakdown](#component-breakdown)
    - [Memory & SRAM Optimization](#memory--sram-optimization)
-   - [Custom AT Streaming Parser](#custom-at-streaming-parser)
+   - [Custom AT Streaming Parser (Zero-Loss TCP)](#custom-at-streaming-parser-zero-loss-tcp)
+   - [Robust Whitespace-Tolerant JSON Parser](#robust-whitespace-tolerant-json-parser)
 6. [MQTT API & Communication Contract](#mqtt-api--communication-contract)
    - [Topic Structure](#topic-structure)
    - [Command Payload Specification](#command-payload-specification)
    - [Status & Telemetry Specification](#status--telemetry-specification)
    - [Acknowledgment Event Specification](#acknowledgment-event-specification)
-7. [Getting Started & Development Setup](#getting-started--development-setup)
+7. [Broker Setup: Public Broker vs EMQX Cloud](#broker-setup-public-broker-vs-emqx-cloud)
+8. [Getting Started & Development Setup](#getting-started--development-setup)
    - [Prerequisites & Libraries](#prerequisites--libraries)
    - [Configuration Setup](#configuration-setup)
    - [Compiling & Uploading](#compiling--uploading)
-8. [Testing & Diagnostics](#testing--diagnostics)
+9. [Testing & Diagnostics](#testing--diagnostics)
+   - [Testing via Node.js Bridge CLI](#testing-via-nodejs-bridge-cli)
+   - [Testing via MQTTX Web Client (Browser)](#testing-via-mqttx-web-client-browser)
    - [Running Hardware Diagnostics](#running-hardware-diagnostics)
-   - [Testing via the Node.js Bridge](#testing-via-the-nodejs-bridge)
-9. [OpenClaw Integration Boundary](#openclaw-integration-boundary)
-10. [Troubleshooting & Gotchas](#troubleshooting--gotchas)
+10. [OpenClaw Integration Boundary](#openclaw-integration-boundary)
+11. [Troubleshooting & Gotchas](#troubleshooting--gotchas)
 
 ---
 
@@ -70,6 +73,7 @@ Designed to operate completely standalone (without tethering to a PC) and integr
 │   │ Arduino Mega 1280 (ATmega1280 @ 16 MHz)         │   │
 │   │ - Runs PubSubClient MQTT client                │   │
 │   │ - Custom streaming +IPD socket parser           │   │
+│   │ - Robust whitespace-tolerant JSON parser        │   │
 │   │ - State machine & TTL expiry logic              │   │
 │   │ - PCD8544 graphics engine                       │   │
 │   └────────────────────────┬────────────────────────┘   │
@@ -166,33 +170,36 @@ For each 5V line (Mega D16, D22, D23, D24, D25, D26):
 
 ```
 arduino-kuku/
-├── .gitignore               # Strict gitignore protecting secrets, .env, and logs
-├── README.md                # Comprehensive technical documentation (this file)
+├── .gitignore               # Strict gitignore protecting secrets, .env, and debug logs
+├── README.md                # Technical documentation (this file)
+├── MegaESP_Diagnostic.ino   # Standalone 6-step diagnostic sketch for ESP-01 UART & Wi-Fi
+├── sketch_aug20a.ino        # Minimal LCD baseline display sketch
 │
-├── KukuMega/                # Main Arduino Sketch Directory
-│   ├── KukuMega.ino         # Primary sketch: setup(), loop(), MQTT event callback
-│   ├── config.h             # Non-secret constants (pins, timeouts, display contrast)
+├── .vscode/                 # IDE Configuration
+│   └── arduino.json         # VS Code Arduino extension config (Mega 1280, COM5)
+│
+├── KukuMega/                # Main Firmware Sketch
+│   ├── KukuMega.ino         # Primary entry point: setup(), loop(), MQTT event callback
+│   ├── config.h             # Non-secret hardware pins, baud rates, and timing constants
 │   ├── secrets.example.h    # Template header for Wi-Fi and MQTT credentials
 │   ├── secrets.h            # Real credentials (UNTRACKED - DO NOT COMMIT)
 │   ├── DisplayRenderer.h   # Nokia 5110 face graphics engine for 8 emotions
-│   ├── CommandParser.h      # Memory-bounded, non-allocating JSON parser
-│   ├── StateManager.h       # Emotion lifecycle, TTL timer, and offline transition
+│   ├── CommandParser.h      # Whitespace-tolerant, non-allocating JSON parser
+│   ├── StateManager.h       # Emotion lifecycle, TTL expiration, and offline transition
 │   └── WiFiMqttManager.h    # ESP-AT UART driver, streaming TCP client & MQTT manager
 │
-├── bridge/                  # Host-Side OpenClaw Bridge
-│   ├── bridge.ts            # TypeScript MQTT bridge & event subscriber
-│   ├── test_emotion.js      # Quick CLI emotion test utility
-│   ├── package.json         # Node.js dependencies
-│   ├── .env.example         # Template environment variables
-│   └── .env                 # Real MQTT credentials (UNTRACKED - DO NOT COMMIT)
-│
-├── MegaESP_Diagnostic.ino   # Diagnostic tool for verifying ESP-01 UART & Wi-Fi scan
-└── sketch_aug20a.ino        # Baseline LCD test sketch
+└── bridge/                  # Host-Side Bridge & Testing Suite
+    ├── bridge.ts            # TypeScript MQTT bridge & OpenClaw event consumer
+    ├── send.js              # Fast CLI tool to send emotion commands and await device ACK
+    ├── test_emotion.js      # Direct Node.js runner for emotion testing
+    ├── package.json         # NPM scripts: "send", "demo"
+    ├── .env.example         # Template environment variables
+    └── .env                 # Broker credentials (UNTRACKED - DO NOT COMMIT)
 ```
 
 ---
 
-## Security & Secrets Management (Private Repo Rules)
+## Security & Secrets Management
 
 When maintaining this project in git (even in private repositories), follow these rules to ensure credentials are never leaked:
 
@@ -203,7 +210,7 @@ When maintaining this project in git (even in private repositories), follow thes
    - The Node.js bridge reads its broker parameters from `.env`.
    - Setup by copying `bridge/.env.example` to `bridge/.env`.
 3. **Debug Artifacts & Logs**:
-   - All `serial_debug*.txt` and `*.log` files are ignored to prevent accidental tracking of internal network identifiers or diagnostic outputs.
+   - All `serial_debug*.txt`, `serial_live*.txt`, and `*.log` files are ignored to prevent accidental tracking of internal network identifiers or diagnostic outputs.
 
 ---
 
@@ -214,7 +221,7 @@ When maintaining this project in git (even in private repositories), follow thes
 | Class / Module | File | Responsibility |
 |---|---|---|
 | **`DisplayRenderer`** | `DisplayRenderer.h` | Draws eyes, mouths, and accessories for all 8 emotions using Adafruit GFX primitives. Renders connection status dot. |
-| **`CommandParser`** | `CommandParser.h` | Zero-allocation C-string key/value JSON parser. Validates schema, version, emotion names, and extracts TTL. |
+| **`CommandParser`** | `CommandParser.h` | Zero-allocation C-string key/value JSON parser. Tolerates arbitrary whitespace and newlines; extracts `v`, `id`, `emotion`, and `ttl`. |
 | **`StateManager`** | `StateManager.h` | Tracks active emotion, handles TTL expiration back to `neutral`, and triggers `offline` display after 60s of lost MQTT connection. |
 | **`EspTcpClient`** | `WiFiMqttManager.h` | Subclasses Arduino `Client`. Drives the ESP-01 over UART using `AT+CIPSTART` and a custom circular buffer for `+IPD` frames. |
 | **`WiFiMqttManager`** | `WiFiMqttManager.h` | Manages Wi-Fi joining (`AT+CWJAP`), MQTT connection/reconnection with exponential backoff, and topic subscriptions. |
@@ -235,22 +242,38 @@ The ATmega1280 has **8,192 bytes of SRAM**. Uncontrolled dynamic memory allocati
   - All log literals use the `F()` macro.
   - Emotion string lookups are stored in flash memory using `const char ... PROGMEM`.
 - **Resource Footprint**:
-  - **Flash Usage**: ~25.3 KB (19% of 126 KB).
-  - **Dynamic RAM Usage**: ~1.89 KB (23% of 8.19 KB), leaving **>6.3 KB free** for call stacks.
+  - **Flash Usage**: ~25.4 KB (20% of 126 KB).
+  - **Dynamic RAM Usage**: ~1.87 KB (22% of 8.19 KB), leaving **>6.3 KB free** for local variables and stack.
 
 ---
 
-### Custom AT Streaming Parser
+### Custom AT Streaming Parser (Zero-Loss TCP)
 
 Standard high-level libraries like `WiFiEspAT` frequently fail on older ESP-AT firmwares due to incompatible initialization handshakes or unhandled status prompts. 
 
 `KukuMega` implements a lightweight `EspTcpClient` that speaks raw AT directly to `Serial2`:
 1. **Single Connection Mode**: Enforces `AT+CIPMUX=0`.
-2. **Stream-Safe CIPSEND**: Sends `AT+CIPSEND=<len>`, waits for the `>` prompt, and transmits payload without waiting synchronously for `SEND OK`.
+2. **Stream-Safe CIPSEND**: Sends `AT+CIPSEND=<len>`, waits for the `>` prompt, and transmits payload without waiting synchronously for `SEND OK`. Includes retry loop if the ESP is momentarily busy.
 3. **Zero-Loss `+IPD` State Machine**:
    - Any data emitted by the ESP (`SEND OK`, `Recv x bytes`, `\r\n`) is parsed via a character-by-character state machine.
    - When `+IPD,<len>:` is encountered, it streams exactly `<len>` bytes into a 256-byte circular ring buffer.
    - Prevents incoming MQTT packets (like `CONNACK` or command frames) from being discarded during transmission cycles.
+
+---
+
+### Robust Whitespace-Tolerant JSON Parser
+
+In `CommandParser.h`, the JSON parser uses bounded key-value scanners (`findStringVal`, `findIntVal`) that gracefully handle:
+- Compact JSON: `{"v":1,"id":"test-1","emotion":"happy"}`
+- Pretty-printed / multi-line JSON with spaces and newlines:
+  ```json
+  {
+    "v": 1,
+    "id": "test-web-1",
+    "emotion": "surprised"
+  }
+  ```
+The parser scans past spaces, tabs, and carriage returns (`\r`, `\n`) around keys, colons, and values without allocating heap memory.
 
 ---
 
@@ -261,7 +284,7 @@ Topics are deterministically generated from `DEVICE_ID` (default: `mega1280-kuku
 
 | Purpose | Topic Pattern | Direction | Retained | QoS |
 |---|---|---|---|---|
-| **Command Ingestion** | `kuku/<deviceId>/command` | Inbound (Broker -> Mega) | No | 0 |
+| **Command Ingestion** | `kuku/<deviceId>/command` | Inbound (Broker -> Mega) | Optional (Recommended `true`) | 0 |
 | **Status / Telemetry** | `kuku/<deviceId>/status` | Outbound (Mega -> Broker) | **Yes** | 0 |
 | **Event / ACK** | `kuku/<deviceId>/event` | Outbound (Mega -> Broker) | No | 0 |
 
@@ -269,7 +292,7 @@ Topics are deterministically generated from `DEVICE_ID` (default: `mega1280-kuku
 
 ### Command Payload Specification
 
-Commands sent to `kuku/<deviceId>/command` must be compact JSON payloads (maximum 160 bytes):
+Commands sent to `kuku/<deviceId>/command` must follow this JSON schema (maximum 160 bytes):
 
 ```json
 {
@@ -327,6 +350,21 @@ Published to `kuku/<deviceId>/event` immediately following a successful state tr
   "emotion": "happy"
 }
 ```
+
+---
+
+## Broker Setup: Public Broker vs EMQX Cloud
+
+| Feature | `broker.emqx.io` (Public) | EMQX Cloud Serverless (`x0aecc91.emqxsl.com`) |
+| :--- | :--- | :--- |
+| **Port 1883 (Plain TCP)** | **Supported** | **Disabled** (Serverless strictly mandates TLS) |
+| **Port 8883 (MQTTS / TLS)** | Supported | **Supported** |
+| **Port 8084 (WSS / Web)** | **Supported** | **Supported** |
+| **Authentication** | None needed (anonymous allowed) | Required (create username/password in Console) |
+| **Hardware Direct Connect** | **Recommended for Mega 1280 + ESP-01** | Requires TLS bridge or gateway |
+
+> **Why the Mega connects to `broker.emqx.io:1883` directly:**
+> The ATmega1280 (8 KB SRAM) and ESP-01 module (ESP-AT v1.7.4) have strict RAM and cryptographic constraints. Modern cloud serverless endpoints mandate TLS 1.3 with Server Name Indication (SNI), which cannot reliably run over AT commands on this vintage of hardware. `broker.emqx.io:1883` provides direct, low-latency, plain TCP connectivity.
 
 ---
 
@@ -393,6 +431,74 @@ arduino-cli upload --fqbn arduino:avr:mega:cpu=atmega1280 --port COM5 KukuMega
 
 ## Testing & Diagnostics
 
+### Testing via Node.js Bridge CLI
+
+In `bridge/`, use the provided npm scripts to send commands and receive immediate device acknowledgments:
+
+```powershell
+cd bridge
+
+# Send a single emotion:
+npm run send happy
+npm run send angry
+npm run send surprised
+npm run send thinking
+npm run send sleeping
+npm run send neutral
+
+# Send an emotion with a 10-second TTL (reverts to neutral after 10s):
+node send.js surprised 10
+
+# Run the automated demo cycling through all emotions every 5 seconds:
+npm run demo
+```
+
+Example CLI Output:
+```text
+Connecting to mqtt://broker.emqx.io:1883 (Device: mega1280-kuku-01)...
+Connected to broker!
+Sending emotion: "angry" to kuku/mega1280-kuku-01/command...
+Sent! Waiting for device ACK...
+
+[ACK RECEIVED FROM KUKU]: {"v":1,"id":"cli-1788453301283","ok":true,"emotion":"angry"}
+```
+
+---
+
+### Testing via MQTTX Web Client (Browser)
+
+You can test Kuku directly from any web browser without installing tools:
+
+1. Open the [MQTTX Web Client](https://mqttx.app/web-client).
+2. Click **+ New Connection**:
+   - **Name**: `Kuku-Web`
+   - **Protocol**: `wss://`
+   - **Host**: `broker.emqx.io`
+   - **Port**: `8084`
+   - **Path**: `/mqtt`
+   - **SSL/TLS**: `true`
+   - **Username** & **Password**: Leave blank.
+   - Click **Connect** (top right).
+3. Under **Subscriptions**, click **+ New Subscription**:
+   - **Topic**: `kuku/mega1280-kuku-01/#`
+   - **QoS**: `0`
+   - Click **Confirm**.
+4. In the message box at the bottom right:
+   - **Topic**: `kuku/mega1280-kuku-01/command`
+   - **Retain**: Check the **Retain** box (recommended).
+   - **Payload**:
+     ```json
+     {
+       "v": 1,
+       "id": "web-test-1",
+       "emotion": "surprised"
+     }
+     ```
+   - Click the green **Send** button (paper airplane icon).
+5. The device will change face immediately and publish an acknowledgment to `kuku/mega1280-kuku-01/event`.
+
+---
+
 ### Running Hardware Diagnostics
 
 If you encounter wiring or modem issues:
@@ -406,41 +512,6 @@ If you encounter wiring or modem issues:
    - Station configuration (`AT+CWMODE=3`).
    - MAC address validation (`AT+CIFSR`).
    - Active Wi-Fi RF scan (`AT+CWLAP`).
-
----
-
-### Testing via the Node.js Bridge
-
-A CLI test script is provided in `bridge/test_emotion.js`. It connects to the MQTT broker, publishes a command, and waits for the Mega's ACK:
-
-```powershell
-cd bridge
-
-# Test 1: Send 'happy' emotion permanently
-node test_emotion.js happy
-
-# Test 2: Send 'surprised' with a 10-second TTL
-node test_emotion.js surprised 10
-
-# Test 3: Send 'thinking' with a 5-second TTL
-node test_emotion.js thinking 5
-
-# Test 4: Revert to neutral
-node test_emotion.js neutral
-```
-
-Expected output:
-```
-Connecting to mqtt://broker.emqx.io:1883...
-Connected to broker!
-Publishing command to kuku/mega1280-kuku-01/command: {"v":1,"id":"test-1788448803345","emotion":"happy"}
-Command sent successfully!
-Waiting 5 seconds for device ACK...
-Subscribed to ACK topic: kuku/mega1280-kuku-01/event
-
->>> Received from kuku/mega1280-kuku-01/event: {"v":1,"id":"test-1788448803345","ok":true,"emotion":"happy"}
-Device successfully processed the emotion command!
-```
 
 ---
 
@@ -481,6 +552,7 @@ const mapping: Record<string, string> = {
 |---|---|---|
 | **LCD displays blank screen** | Contrast setting mismatch or loose wiring. | Adjust `#define LCD_CONTRAST` in `config.h` (typical values: 45–65). Verify all 5 voltage divider grounds. |
 | **LCD shows OFFLINE face** | MQTT connection has been lost for more than 60 seconds. | Verify Wi-Fi hotspot is running 2.4 GHz. Check broker reachability. Check status dot in bottom right. |
+| **Command published in MQTTX does not change face** | Missing Retain flag while device was momentarily reconnecting, or invalid emotion name. | Enable **Retain** flag in MQTTX. Verify emotion name matches one of the 8 supported enums (`happy`, `sad`, `angry`, `surprised`, `thinking`, `sleeping`, `neutral`, `offline`). |
 | **Connection indicator dot is hollow** | Wi-Fi connected, but MQTT is disconnected or reconnecting. | Check MQTT host/port in `secrets.h`. Verify carrier is not blocking port 1883. |
 | **ESP-01 returns `busy s...` on boot** | Multiple AT commands dispatched before prior transmission finished. | Use the built-in `EspTcpClient` streaming retry handler (included in current codebase). |
 | **Mega fails to upload (`Access is denied`)** | A serial monitor or background process holds `COM5`. | Close Arduino IDE Serial Monitor or terminate any background terminal listening to `COM5`. |

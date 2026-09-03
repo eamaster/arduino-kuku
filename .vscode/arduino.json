@@ -1,6 +1,6 @@
 {
-  "sketch": "sketch_aug20a/sketch_aug20a.ino",
+  "sketch": "KukuMega/KukuMega.ino",
   "configuration": "cpu=atmega1280",
   "board": "arduino:avr:mega",
-  "port": "COM3"
+  "port": "COM5"
 }
