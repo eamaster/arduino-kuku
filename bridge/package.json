@@ -4,7 +4,9 @@
   "description": "",
   "main": "index.js",
   "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1"
+    "test": "echo \"Error: no test specified\" && exit 1",
+    "send": "node send.js",
+    "demo": "npx ts-node bridge.ts"
   },
   "keywords": [],
   "author": "",
