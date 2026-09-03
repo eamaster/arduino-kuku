@@ -1,0 +1,25 @@
+# ──────────────────────────────────────────────
+#  Kuku Mega Arduino Project — .gitignore
+# ──────────────────────────────────────────────
+
+# NEVER commit real credentials
+KukuMega/secrets.h
+
+# Bridge .env file
+bridge/.env
+
+# Node.js
+bridge/node_modules/
+bridge/dist/
+
+# Arduino build artefacts
+build/
+*.elf
+*.hex
+*.bin
+
+# OS & Temp Logs
+.DS_Store
+Thumbs.db
+serial_debug*.txt
+*.log

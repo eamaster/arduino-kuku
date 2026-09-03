@@ -1,0 +1,563 @@
+// =====================================================================
+// WiFiMqttManager.h  —  Kuku Mega Wi-Fi Emotion Display
+//
+// Uses raw ESP-AT commands (proven with MegaESP_Diagnostic) for Wi-Fi
+// and TCP, feeding a custom EspTcpClient (Arduino Client subclass) into
+// PubSubClient for MQTT.  No WiFiEspAT library needed.
+//
+// AT command flow:
+//   ATE0               — echo off
+//   AT+CWMODE=1        — station only
+//   AT+CWJAP=...       — join Wi-Fi
+//   AT+CIPMODE=0       — normal TCP mode
+//   AT+CIPMUX=0        — single connection
+//   AT+CIPSTART=...    — TCP connect to MQTT broker
+//   AT+CIPSEND=<n>     — send n bytes
+//   +IPD,<n>:<data>    — receive n bytes
+// =====================================================================
+
+#pragma once
+
+#include <Arduino.h>
+#include <PubSubClient.h>
+#include "config.h"
+#include "secrets.h"
+
+// Forward declaration — defined in KukuMega.ino
+void onMqttMessage(char* topic, uint8_t* payload, unsigned int length);
+
+static const uint8_t TOPIC_BUF_LEN = 48;
+
+// ── AT command timeout constants ──────────────────────────────────────
+static const uint32_t AT_SHORT_MS  = 1000UL;
+static const uint32_t AT_WIFI_MS   = 20000UL;  // join can take ~10-15 s
+static const uint32_t AT_TCP_MS    = 8000UL;
+static const uint32_t AT_SEND_MS   = 3000UL;
+
+// =====================================================================
+// EspTcpClient — Arduino Client over raw Serial2 AT commands
+// PubSubClient calls: connect(), write(), read(), available(), connected()
+// =====================================================================
+class EspTcpClient : public Client {
+public:
+    static const uint16_t RX_RING_SIZE = 256;
+
+    EspTcpClient()
+        : _connected(false), _head(0), _tail(0),
+          _ipdState(IPD_IDLE), _tagIdx(0), _ipdRemaining(0), _closedIdx(0)
+    {}
+
+    // ── Connect TCP ───────────────────────────────────────────────────
+    int connect(IPAddress ip, uint16_t port) override {
+        char ipStr[16];
+        snprintf(ipStr, sizeof(ipStr), "%d.%d.%d.%d", ip[0], ip[1], ip[2], ip[3]);
+        return connect(ipStr, port);
+    }
+
+    int connect(const char* host, uint16_t port) override {
+        // Reset state & ring buffer
+        _connected = false;
+        _head = _tail = 0;
+        _ipdState = IPD_IDLE;
+        _tagIdx = 0;
+        _closedIdx = 0;
+
+        // Close any existing connection first
+        atCmd("AT+CIPCLOSE", 1000, false);
+        delay(100);
+
+        char cmd[80];
+        snprintf(cmd, sizeof(cmd), "AT+CIPSTART=\"TCP\",\"%s\",%u", host, port);
+        bool ok = atCmd(cmd, AT_TCP_MS, true, "CONNECT");
+        _connected = ok;
+#if DEBUG_ENABLED
+        Serial.print(F("[TCP] connect "));
+        Serial.println(ok ? F("OK") : F("FAIL"));
+#endif
+        return ok ? 1 : 0;
+    }
+
+    // ── Write (buffered CIPSEND) ──────────────────────────────────────
+    size_t write(uint8_t b) override { return write(&b, 1); }
+
+    size_t write(const uint8_t* buf, size_t size) override {
+        if (!_connected || size == 0) return 0;
+
+        bool gotPrompt = false;
+        for (uint8_t attempt = 0; attempt < 5 && !gotPrompt && _connected; attempt++) {
+            if (attempt > 0) {
+                delay(100);
+                processSerial();
+            }
+
+            char cmd[24];
+            snprintf(cmd, sizeof(cmd), "AT+CIPSEND=%u", (unsigned)size);
+            Serial2.print(cmd);
+            Serial2.print(F("\r\n"));
+
+            // Wait for '>' prompt, parsing any incoming +IPD bytes in the meantime
+            uint32_t t = millis();
+            while (millis() - t < AT_SEND_MS) {
+                if (Serial2.available()) {
+                    char c = (char)Serial2.read();
+                    if (c == '>') {
+                        gotPrompt = true;
+                        break;
+                    }
+                    handleChar(c);
+                }
+            }
+        }
+
+        if (!gotPrompt) {
+#if DEBUG_ENABLED
+            Serial.println(F("[TCP] CIPSEND timeout waiting for >"));
+#endif
+            _connected = false;
+            return 0;
+        }
+
+        // Send payload bytes
+        Serial2.write(buf, size);
+        return size;
+    }
+
+    // ── Read (+IPD streaming parser) ──────────────────────────────────
+    int available() override {
+        processSerial();
+        return ringAvailable();
+    }
+
+    int read() override {
+        processSerial();
+        return ringPop();
+    }
+
+    int read(uint8_t* buf, size_t size) override {
+        int n = 0;
+        while (n < (int)size) {
+            int b = read();
+            if (b < 0) break;
+            buf[n++] = (uint8_t)b;
+        }
+        return n;
+    }
+
+    int peek() override {
+        processSerial();
+        if (_head == _tail) return -1;
+        return _ring[_tail];
+    }
+
+    void flush() override {}
+
+    void stop() override {
+        atCmd("AT+CIPCLOSE", 1000, false);
+        _connected = false;
+        _head = _tail = 0;
+        _ipdState = IPD_IDLE;
+        _tagIdx = 0;
+    }
+
+    uint8_t connected() override {
+        processSerial();
+        return _connected ? 1 : 0;
+    }
+
+    operator bool() override { return _connected; }
+
+private:
+    enum IpdState : uint8_t {
+        IPD_IDLE,
+        IPD_LEN,
+        IPD_DATA
+    };
+
+    bool     _connected;
+    uint8_t  _ring[RX_RING_SIZE];
+    uint16_t _head;
+    uint16_t _tail;
+    IpdState _ipdState;
+    uint8_t  _tagIdx;
+    uint16_t _ipdRemaining;
+    uint8_t  _closedIdx;
+
+    uint16_t ringAvailable() const {
+        if (_head >= _tail) return _head - _tail;
+        return RX_RING_SIZE - (_tail - _head);
+    }
+
+    bool ringPush(uint8_t b) {
+        uint16_t next = (_head + 1) % RX_RING_SIZE;
+        if (next == _tail) return false;
+        _ring[_head] = b;
+        _head = next;
+        return true;
+    }
+
+    int ringPop() {
+        if (_head == _tail) return -1;
+        uint8_t b = _ring[_tail];
+        _tail = (_tail + 1) % RX_RING_SIZE;
+        return b;
+    }
+
+    void handleChar(char c) {
+        if (_ipdState == IPD_DATA) {
+            ringPush((uint8_t)c);
+            if (--_ipdRemaining == 0) {
+                _ipdState = IPD_IDLE;
+                _tagIdx = 0;
+            }
+            return;
+        }
+
+        if (_ipdState == IPD_LEN) {
+            if (c >= '0' && c <= '9') {
+                _ipdRemaining = _ipdRemaining * 10 + (c - '0');
+            } else if (c == ':') {
+                if (_ipdRemaining > 0) {
+                    _ipdState = IPD_DATA;
+                } else {
+                    _ipdState = IPD_IDLE;
+                }
+            } else {
+                _ipdState = IPD_IDLE;
+                _tagIdx = 0;
+            }
+            return;
+        }
+
+        // IPD_IDLE: look for "+IPD,"
+        const char tag[] = "+IPD,";
+        if (c == tag[_tagIdx]) {
+            _tagIdx++;
+            if (_tagIdx == 5) {
+                _ipdState = IPD_LEN;
+                _ipdRemaining = 0;
+                _tagIdx = 0;
+            }
+        } else {
+            _tagIdx = (c == '+') ? 1 : 0;
+        }
+
+        // Look for "CLOSED"
+        const char closedTag[] = "CLOSED";
+        if (c == closedTag[_closedIdx]) {
+            _closedIdx++;
+            if (_closedIdx == 6) {
+                _connected = false;
+                _closedIdx = 0;
+#if DEBUG_ENABLED
+                Serial.println(F("[TCP] CLOSED by remote"));
+#endif
+            }
+        } else {
+            _closedIdx = (c == 'C') ? 1 : 0;
+        }
+    }
+
+    void processSerial() {
+        while (Serial2.available()) {
+            handleChar((char)Serial2.read());
+        }
+    }
+
+    // ── Send AT command (used for connect / stop) ─────────────────────
+    bool atCmd(const char* cmd, uint32_t waitMs,
+               bool expectOk = true, const char* marker = nullptr) {
+        while (Serial2.available()) Serial2.read();
+#if DEBUG_ENABLED
+        Serial.print(F("[AT TX] ")); Serial.println(cmd);
+#endif
+        Serial2.print(cmd);
+        Serial2.print(F("\r\n"));
+
+        char resp[96]; uint8_t ri = 0;
+        uint32_t t = millis();
+        while (millis() - t < waitMs && ri < sizeof(resp) - 1) {
+            if (Serial2.available()) {
+                resp[ri++] = (char)Serial2.read();
+                resp[ri]   = '\0';
+                if (expectOk && strstr(resp, "OK")) {
+#if DEBUG_ENABLED
+                    Serial.print(F("[AT RX OK] ")); Serial.println(resp);
+#endif
+                    return true;
+                }
+                if (marker && strstr(resp, marker)) {
+#if DEBUG_ENABLED
+                    Serial.print(F("[AT RX MARK] ")); Serial.println(resp);
+#endif
+                    return true;
+                }
+                if (strstr(resp, "ERROR")) return false;
+                if (strstr(resp, "FAIL"))  return false;
+            }
+        }
+        return false;
+    }
+};
+
+
+// =====================================================================
+// WiFiMqttManager — raw AT Wi-Fi + EspTcpClient + PubSubClient
+// =====================================================================
+class WiFiMqttManager {
+public:
+    enum WMState : uint8_t {
+        WM_ESP_INIT = 0,
+        WM_WIFI_CONNECTING,
+        WM_WIFI_CONNECTED,
+        WM_MQTT_CONNECTING,
+        WM_MQTT_CONNECTED
+    };
+
+    WiFiMqttManager()
+        : tcpClient(),
+          mqttClient(tcpClient),
+          wmState(WM_ESP_INIT),
+          nextAttemptMs(0),
+          backoffMs(RECONNECT_BASE_MS),
+          mqttConnected_(false)
+    {
+        snprintf(topicCmd,    TOPIC_BUF_LEN, "%s/%s/command", MQTT_TOPIC_PREFIX, DEVICE_ID);
+        snprintf(topicStatus, TOPIC_BUF_LEN, "%s/%s/status",  MQTT_TOPIC_PREFIX, DEVICE_ID);
+        snprintf(topicEvent,  TOPIC_BUF_LEN, "%s/%s/event",   MQTT_TOPIC_PREFIX, DEVICE_ID);
+    }
+
+    void begin() {
+        initEsp();
+        mqttClient.setServer(MQTT_HOST, MQTT_PORT);
+        mqttClient.setCallback(onMqttMessage);
+        mqttClient.setBufferSize(MQTT_PACKET_SIZE);
+        mqttClient.setKeepAlive(MQTT_KEEPALIVE_S);
+        wmState = WM_WIFI_CONNECTING;
+
+#if DEBUG_ENABLED
+        Serial.println(F("[NET] WiFiMqttManager begin (raw AT mode)"));
+        Serial.print(F("[NET] Cmd:    ")); Serial.println(topicCmd);
+        Serial.print(F("[NET] Status: ")); Serial.println(topicStatus);
+        Serial.print(F("[NET] Event:  ")); Serial.println(topicEvent);
+#endif
+    }
+
+    void loop() {
+        uint32_t now = millis();
+        switch (wmState) {
+            case WM_ESP_INIT:
+                initEsp();
+                wmState = WM_WIFI_CONNECTING;
+                break;
+
+            case WM_WIFI_CONNECTING:
+                if (now >= nextAttemptMs) doJoinWifi();
+                break;
+
+            case WM_WIFI_CONNECTED:
+                wmState = WM_MQTT_CONNECTING;
+                break;
+
+            case WM_MQTT_CONNECTING:
+                if (now >= nextAttemptMs) doConnectMqtt();
+                break;
+
+            case WM_MQTT_CONNECTED:
+                if (!mqttClient.connected()) {
+                    doOnDisconnect();
+                } else {
+                    mqttClient.loop();
+                }
+                break;
+        }
+    }
+
+    bool publishStatus(const char* payload) {
+        if (!mqttClient.connected()) return false;
+        return mqttClient.publish(topicStatus, payload, true);
+    }
+    bool publishEvent(const char* payload) {
+        if (!mqttClient.connected()) return false;
+        return mqttClient.publish(topicEvent, payload, false);
+    }
+
+    bool         isMqttConnected()  const { return mqttConnected_; }
+    const char*  getTopicCmd()      const { return topicCmd; }
+    const char*  getTopicStatus()   const { return topicStatus; }
+    const char*  getTopicEvent()    const { return topicEvent; }
+
+private:
+    EspTcpClient tcpClient;
+    PubSubClient mqttClient;
+    WMState      wmState;
+    uint32_t     nextAttemptMs;
+    uint32_t     backoffMs;
+    bool         mqttConnected_;
+
+    char topicCmd   [TOPIC_BUF_LEN];
+    char topicStatus[TOPIC_BUF_LEN];
+    char topicEvent [TOPIC_BUF_LEN];
+
+    // ── AT helper (instance method using Serial2) ──────────────────────
+    // Returns true if response contains "OK" or marker within waitMs.
+    bool sendAt(const char* cmd, uint32_t waitMs = AT_SHORT_MS,
+                const char* marker = nullptr) {
+        while (Serial2.available()) Serial2.read();
+        Serial2.print(cmd);
+        Serial2.print(F("\r\n"));
+        char resp[64]; uint8_t ri = 0;
+        uint32_t t = millis();
+        while (millis() - t < waitMs && ri < sizeof(resp) - 1) {
+            if (Serial2.available()) {
+                resp[ri++] = (char)Serial2.read();
+                resp[ri]   = '\0';
+                if (strstr(resp, "OK"))             return true;
+                if (marker && strstr(resp, marker)) return true;
+                if (strstr(resp, "ERROR"))          return false;
+                if (strstr(resp, "FAIL"))           return false;
+            }
+        }
+        return false;
+    }
+
+    // ── ESP initialisation (AT ping + mode) ───────────────────────────
+    void initEsp() {
+        // Drain boot garbage
+        uint32_t end = millis() + 3000UL;
+        while (millis() < end) {
+            while (Serial2.available()) Serial2.read();
+            delay(20);
+        }
+
+        // Ping with retries at 115200
+        bool alive = false;
+        for (uint8_t i = 0; i < 4 && !alive; i++) {
+            alive = sendAt("AT", AT_SHORT_MS);
+            delay(200);
+        }
+        if (!alive) {
+            // Try 9600
+            Serial2.begin(9600); delay(200);
+            while (Serial2.available()) Serial2.read();
+            if (sendAt("AT", AT_SHORT_MS)) {
+                sendAt("AT+UART_DEF=115200,8,1,0,0", 2000);
+                delay(600);
+                Serial2.begin(115200); delay(300);
+                alive = sendAt("AT", AT_SHORT_MS);
+            } else {
+                Serial2.begin(115200); delay(300);
+            }
+        }
+
+#if DEBUG_ENABLED
+        Serial.println(alive ? F("[ESP] AT OK") : F("[ESP] WARN: no AT response"));
+#endif
+
+        // Echo off + station mode (no change = OK too) + single connection
+        sendAt("ATE0",         500);
+        delay(100);
+        sendAt("AT+CWMODE=1",  AT_SHORT_MS);
+        delay(200);
+        sendAt("AT+CIPMUX=0",  AT_SHORT_MS);
+        delay(200);
+        while (Serial2.available()) Serial2.read();
+    }
+
+    // ── Join Wi-Fi using AT+CWJAP ──────────────────────────────────────
+    void doJoinWifi() {
+#if DEBUG_ENABLED
+        Serial.print(F("[NET] Joining Wi-Fi: "));
+        Serial.println(F(WIFI_SSID));
+#endif
+        char cmd[80];
+        snprintf(cmd, sizeof(cmd),
+                 "AT+CWJAP=\"%s\",\"%s\"", WIFI_SSID, WIFI_PASSWORD);
+
+        // AT+CWJAP response: WIFI CONNECTED\r\nWIFI GOT IP\r\n\r\nOK  (or FAIL)
+        bool ok = sendAt(cmd, AT_WIFI_MS, "GOT IP");
+        if (ok) {
+#if DEBUG_ENABLED
+            // Read IP
+            char ipResp[48]; uint8_t ir = 0;
+            sendAt("AT+CIFSR", AT_SHORT_MS);
+            Serial.println(F("[NET] Wi-Fi connected"));
+#endif
+            wmState   = WM_WIFI_CONNECTED;
+            backoffMs = RECONNECT_BASE_MS;
+        } else {
+#if DEBUG_ENABLED
+            Serial.println(F("[NET] Wi-Fi join failed"));
+#endif
+            doScheduleRetry();
+        }
+    }
+
+    // ── Connect MQTT ───────────────────────────────────────────────────
+    void doConnectMqtt() {
+        if (!tcpClient.connect(MQTT_HOST, MQTT_PORT)) {
+#if DEBUG_ENABLED
+            Serial.println(F("[NET] TCP connect failed"));
+#endif
+            // Wi-Fi might have dropped — reinitialise
+            wmState = WM_WIFI_CONNECTING;
+            doScheduleRetry();
+            return;
+        }
+
+        char willMsg[64];
+        snprintf(willMsg, sizeof(willMsg),
+                 "{\"v\":1,\"id\":\"%s\",\"status\":\"offline\"}", DEVICE_ID);
+
+        bool ok;
+        if (strlen(MQTT_USER) > 0) {
+            ok = mqttClient.connect(DEVICE_ID, MQTT_USER, MQTT_PASSWORD,
+                                    topicStatus, 0, true, willMsg);
+        } else {
+            ok = mqttClient.connect(DEVICE_ID, nullptr, nullptr,
+                                    topicStatus, 0, true, willMsg);
+        }
+
+        if (ok) {
+            mqttConnected_ = true;
+            wmState        = WM_MQTT_CONNECTED;
+            backoffMs      = RECONNECT_BASE_MS;
+#if DEBUG_ENABLED
+            Serial.println(F("[NET] MQTT connected!"));
+#endif
+            mqttClient.subscribe(topicCmd);
+            delay(150);
+            char onMsg[64];
+            snprintf(onMsg, sizeof(onMsg),
+                     "{\"v\":1,\"id\":\"%s\",\"status\":\"online\"}", DEVICE_ID);
+            mqttClient.publish(topicStatus, onMsg, true);
+        } else {
+#if DEBUG_ENABLED
+            Serial.print(F("[NET] MQTT fail rc="));
+            Serial.println(mqttClient.state());
+#endif
+            tcpClient.stop();
+            wmState = WM_WIFI_CONNECTING; // try full rejoin
+            doScheduleRetry();
+        }
+    }
+
+    void doOnDisconnect() {
+        mqttConnected_ = false;
+        wmState        = WM_WIFI_CONNECTING;
+#if DEBUG_ENABLED
+        Serial.println(F("[NET] MQTT/TCP dropped. Reconnecting..."));
+#endif
+        doScheduleRetry();
+    }
+
+    void doScheduleRetry() {
+        nextAttemptMs = millis() + backoffMs;
+#if DEBUG_ENABLED
+        Serial.print(F("[NET] Retry in "));
+        Serial.print(backoffMs / 1000UL);
+        Serial.println(F("s"));
+#endif
+        if (backoffMs < RECONNECT_MAX_MS / 2) backoffMs *= 2;
+        else backoffMs = RECONNECT_MAX_MS;
+    }
+};
