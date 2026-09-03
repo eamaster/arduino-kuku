@@ -20,17 +20,21 @@ struct KukuCommand {
 };
 
 // ── Bounded key–value scanner ─────────────────────────────────────────
-// Finds the string value of a key in compact JSON.
+// Finds the string value of a key in JSON (tolerates whitespace/newlines).
 // Returns true and fills outVal[outLen] if found, false otherwise.
-// Only handles string values; does NOT recurse into nested objects.
 static bool findStringVal(const char* json, const char* key,
                           char* outVal, uint8_t outLen) {
-    // Build search pattern: "key":"
     char pat[36];
-    snprintf(pat, sizeof(pat), "\"%s\":\"", key);
+    snprintf(pat, sizeof(pat), "\"%s\"", key);
     const char* p = strstr(json, pat);
     if (!p) return false;
-    p += strlen(pat);           // now pointing at first char of value
+    p += strlen(pat);
+    while (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n') p++;
+    if (*p != ':') return false;
+    p++;
+    while (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n') p++;
+    if (*p != '"') return false;
+    p++; // skip opening quote
     uint8_t i = 0;
     while (*p && *p != '"' && i < outLen - 1) {
         outVal[i++] = *p++;
@@ -39,17 +43,18 @@ static bool findStringVal(const char* json, const char* key,
     return (i > 0);
 }
 
-// Finds the integer value of a key in compact JSON.
+// Finds the integer value of a key in JSON (tolerates whitespace/newlines).
 // Returns true and fills outVal if found.
 static bool findIntVal(const char* json, const char* key, int32_t& outVal) {
     char pat[36];
-    snprintf(pat, sizeof(pat), "\"%s\":", key);
+    snprintf(pat, sizeof(pat), "\"%s\"", key);
     const char* p = strstr(json, pat);
     if (!p) return false;
     p += strlen(pat);
-    // skip whitespace
-    while (*p == ' ' || *p == '\t') p++;
-    // expect a digit or minus
+    while (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n') p++;
+    if (*p != ':') return false;
+    p++;
+    while (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n') p++;
     if (!isdigit(*p) && *p != '-') return false;
     outVal = (int32_t)atol(p);
     return true;
