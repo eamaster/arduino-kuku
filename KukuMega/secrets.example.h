@@ -37,3 +37,8 @@
 // Unique device ID. Used to build MQTT topics: kuku/<DEVICE_ID>/command, /status, /event.
 // Use only lowercase letters, digits, and hyphens.
 #define DEVICE_ID     "mega1280-kuku-01"
+
+// MQTT Client ID for the Mega session on the broker.
+// MUST be different from any MQTTX / bridge Client ID, or you get error 142
+// (Session taken over). Topics still use DEVICE_ID above.
+#define MQTT_CLIENT_ID "kuku-mcu-mega1280-kuku-01"

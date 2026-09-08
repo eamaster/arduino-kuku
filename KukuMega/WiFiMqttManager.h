@@ -23,6 +23,10 @@
 #include "config.h"
 #include "secrets.h"
 
+#ifndef MQTT_CLIENT_ID
+#define MQTT_CLIENT_ID DEVICE_ID
+#endif
+
 // Forward declaration — defined in KukuMega.ino
 void onMqttMessage(char* topic, uint8_t* payload, unsigned int length);
 
@@ -31,8 +35,20 @@ static const uint8_t TOPIC_BUF_LEN = 48;
 // ── AT command timeout constants ──────────────────────────────────────
 static const uint32_t AT_SHORT_MS  = 1000UL;
 static const uint32_t AT_WIFI_MS   = 20000UL;  // join can take ~10-15 s
-static const uint32_t AT_TCP_MS    = 8000UL;
-static const uint32_t AT_SEND_MS   = 3000UL;
+static const uint32_t AT_TCP_MS    = 15000UL; // DNS + TCP handshake on phone hotspot
+static const uint32_t AT_SEND_MS   = 5000UL;
+
+#if DEBUG_ENABLED
+// Never echo Wi-Fi passwords on the USB serial console.
+static void debugAtTx(const char* cmd) {
+    if (strncmp(cmd, "AT+CWJAP=", 9) == 0) {
+        Serial.println(F("[AT TX] AT+CWJAP=\"<ssid>\",\"<hidden>\""));
+    } else {
+        Serial.print(F("[AT TX] "));
+        Serial.println(cmd);
+    }
+}
+#endif
 
 // =====================================================================
 // EspTcpClient — Arduino Client over raw Serial2 AT commands
@@ -62,16 +78,28 @@ public:
         _tagIdx = 0;
         _closedIdx = 0;
 
-        // Close any existing connection first
+        // Close any existing connection first (ERROR = already closed — ignore).
         atCmd("AT+CIPCLOSE", 1000, false);
-        delay(100);
+        delay(150);
+        while (Serial2.available()) Serial2.read();
 
         char cmd[80];
         snprintf(cmd, sizeof(cmd), "AT+CIPSTART=\"TCP\",\"%s\",%u", host, port);
+        // Wait for CONNECT, then drain trailing OK so it cannot poison CIPSEND.
         bool ok = atCmd(cmd, AT_TCP_MS, true, "CONNECT");
+        if (ok) {
+            uint32_t drainUntil = millis() + 400UL;
+            while (millis() < drainUntil) {
+                while (Serial2.available()) Serial2.read();
+            }
+        }
         _connected = ok;
 #if DEBUG_ENABLED
         Serial.print(F("[TCP] connect "));
+        Serial.print(host);
+        Serial.print(F(":"));
+        Serial.print(port);
+        Serial.print(F(" => "));
         Serial.println(ok ? F("OK") : F("FAIL"));
 #endif
         return ok ? 1 : 0;
@@ -86,7 +114,7 @@ public:
         bool gotPrompt = false;
         for (uint8_t attempt = 0; attempt < 5 && !gotPrompt && _connected; attempt++) {
             if (attempt > 0) {
-                delay(100);
+                delay(120);
                 processSerial();
             }
 
@@ -95,7 +123,9 @@ public:
             Serial2.print(cmd);
             Serial2.print(F("\r\n"));
 
-            // Wait for '>' prompt, parsing any incoming +IPD bytes in the meantime
+            // Wait for '>' prompt, parsing any incoming +IPD bytes in the meantime.
+            // Also abort early on ERROR / busy.
+            char early[48]; uint8_t ei = 0; early[0] = '\0';
             uint32_t t = millis();
             while (millis() - t < AT_SEND_MS) {
                 if (Serial2.available()) {
@@ -105,6 +135,14 @@ public:
                         break;
                     }
                     handleChar(c);
+                    if (ei < sizeof(early) - 1) {
+                        early[ei++] = c;
+                        early[ei] = '\0';
+                    }
+                    if (strstr(early, "ERROR") || strstr(early, "FAIL") ||
+                        strstr(early, "busy") || strstr(early, "CLOSED")) {
+                        break;
+                    }
                 }
             }
         }
@@ -117,8 +155,41 @@ public:
             return 0;
         }
 
-        // Send payload bytes
+        // Send payload bytes, then MUST wait for SEND OK before returning.
+        // Without this, PubSubClient issues the next CIPSEND while ESP is busy
+        // and MQTT drops (matches serial_debug11: connect OK then CIPSEND timeout).
         Serial2.write(buf, size);
+
+        char resp[64]; uint8_t ri = 0; resp[0] = '\0';
+        bool sendOk = false;
+        uint32_t t = millis();
+        while (millis() - t < AT_SEND_MS) {
+            if (Serial2.available()) {
+                char c = (char)Serial2.read();
+                // Always parse +IPD / CLOSED while waiting.
+                handleChar(c);
+                if (ri < sizeof(resp) - 1) {
+                    resp[ri++] = c;
+                    resp[ri] = '\0';
+                }
+                if (strstr(resp, "SEND OK")) {
+                    sendOk = true;
+                    break;
+                }
+                if (strstr(resp, "SEND FAIL") || strstr(resp, "ERROR") ||
+                    strstr(resp, "CLOSED")) {
+                    break;
+                }
+            }
+        }
+
+        if (!sendOk) {
+#if DEBUG_ENABLED
+            Serial.println(F("[TCP] CIPSEND missing SEND OK"));
+#endif
+            _connected = false;
+            return 0;
+        }
         return size;
     }
 
@@ -268,7 +339,7 @@ private:
                bool expectOk = true, const char* marker = nullptr) {
         while (Serial2.available()) Serial2.read();
 #if DEBUG_ENABLED
-        Serial.print(F("[AT TX] ")); Serial.println(cmd);
+        debugAtTx(cmd);
 #endif
         Serial2.print(cmd);
         Serial2.print(F("\r\n"));
@@ -400,24 +471,86 @@ private:
 
     // ── AT helper (instance method using Serial2) ──────────────────────
     // Returns true if response contains "OK" or marker within waitMs.
+    // Captures a bit more of the response for debug when failing.
     bool sendAt(const char* cmd, uint32_t waitMs = AT_SHORT_MS,
                 const char* marker = nullptr) {
         while (Serial2.available()) Serial2.read();
+#if DEBUG_ENABLED
+        debugAtTx(cmd);
+#endif
         Serial2.print(cmd);
         Serial2.print(F("\r\n"));
-        char resp[64]; uint8_t ri = 0;
+        char resp[160]; uint8_t ri = 0; resp[0] = '\0';
         uint32_t t = millis();
         while (millis() - t < waitMs && ri < sizeof(resp) - 1) {
             if (Serial2.available()) {
                 resp[ri++] = (char)Serial2.read();
                 resp[ri]   = '\0';
-                if (strstr(resp, "OK"))             return true;
-                if (marker && strstr(resp, marker)) return true;
-                if (strstr(resp, "ERROR"))          return false;
-                if (strstr(resp, "FAIL"))           return false;
+                if (strstr(resp, "OK")) {
+#if DEBUG_ENABLED
+                    Serial.print(F("[AT RX OK] ")); Serial.println(resp);
+#endif
+                    return true;
+                }
+                if (marker && strstr(resp, marker)) {
+#if DEBUG_ENABLED
+                    Serial.print(F("[AT RX MARK] ")); Serial.println(resp);
+#endif
+                    return true;
+                }
+                if (strstr(resp, "ERROR") || strstr(resp, "FAIL")) {
+#if DEBUG_ENABLED
+                    Serial.print(F("[AT RX ERR] ")); Serial.println(resp);
+#endif
+                    return false;
+                }
             }
         }
+#if DEBUG_ENABLED
+        Serial.print(F("[AT RX TO] ")); Serial.println(resp);
+#endif
         return false;
+    }
+
+    // True if ESP still reports an association (used to avoid needless rejoin).
+    bool isWifiStillUp() {
+        while (Serial2.available()) Serial2.read();
+        Serial2.print(F("AT+CWJAP?\r\n"));
+        char resp[120]; uint8_t ri = 0; resp[0] = '\0';
+        uint32_t t = millis();
+        while (millis() - t < 2000UL && ri < sizeof(resp) - 1) {
+            if (Serial2.available()) {
+                resp[ri++] = (char)Serial2.read();
+                resp[ri] = '\0';
+                if (strstr(resp, "OK") || strstr(resp, "ERROR")) break;
+            }
+        }
+        // Associated: +CWJAP:"ssid",...   Disassociated: No AP
+        bool up = (strstr(resp, "+CWJAP:") != nullptr) &&
+                  (strstr(resp, "No AP") == nullptr);
+#if DEBUG_ENABLED
+        Serial.print(F("[NET] CWJAP? => "));
+        Serial.println(up ? F("associated") : F("no AP"));
+#endif
+        return up;
+    }
+
+    void printStationIp() {
+#if DEBUG_ENABLED
+        while (Serial2.available()) Serial2.read();
+        Serial2.print(F("AT+CIFSR\r\n"));
+        char resp[120]; uint8_t ri = 0; resp[0] = '\0';
+        uint32_t t = millis();
+        while (millis() - t < 1500UL && ri < sizeof(resp) - 1) {
+            if (Serial2.available()) {
+                resp[ri++] = (char)Serial2.read();
+                resp[ri] = '\0';
+                if (strstr(resp, "OK") || strstr(resp, "ERROR")) break;
+            }
+        }
+        Serial.print(F("[NET] CIFSR: "));
+        Serial.println(resp);
+#endif
     }
 
     // ── ESP initialisation (AT ping + mode) ───────────────────────────
@@ -453,12 +586,17 @@ private:
         Serial.println(alive ? F("[ESP] AT OK") : F("[ESP] WARN: no AT response"));
 #endif
 
-        // Echo off + station mode (no change = OK too) + single connection
+        // Echo off + station mode + single connection + normal send mode
         sendAt("ATE0",         500);
         delay(100);
         sendAt("AT+CWMODE=1",  AT_SHORT_MS);
         delay(200);
         sendAt("AT+CIPMUX=0",  AT_SHORT_MS);
+        delay(100);
+        sendAt("AT+CIPMODE=0", AT_SHORT_MS);
+        delay(100);
+        // Prefer DHCP; some hotspots need this after previous static attempts.
+        sendAt("AT+CWDHCP=1,1", AT_SHORT_MS);
         delay(200);
         while (Serial2.available()) Serial2.read();
     }
@@ -469,6 +607,14 @@ private:
         Serial.print(F("[NET] Joining Wi-Fi: "));
         Serial.println(F(WIFI_SSID));
 #endif
+        // If already associated to the target SSID, skip rejoin.
+        if (isWifiStillUp()) {
+            printStationIp();
+            wmState   = WM_WIFI_CONNECTED;
+            backoffMs = RECONNECT_BASE_MS;
+            return;
+        }
+
         char cmd[80];
         snprintf(cmd, sizeof(cmd),
                  "AT+CWJAP=\"%s\",\"%s\"", WIFI_SSID, WIFI_PASSWORD);
@@ -476,10 +622,8 @@ private:
         // AT+CWJAP response: WIFI CONNECTED\r\nWIFI GOT IP\r\n\r\nOK  (or FAIL)
         bool ok = sendAt(cmd, AT_WIFI_MS, "GOT IP");
         if (ok) {
+            printStationIp();
 #if DEBUG_ENABLED
-            // Read IP
-            char ipResp[48]; uint8_t ir = 0;
-            sendAt("AT+CIFSR", AT_SHORT_MS);
             Serial.println(F("[NET] Wi-Fi connected"));
 #endif
             wmState   = WM_WIFI_CONNECTED;
@@ -494,12 +638,25 @@ private:
 
     // ── Connect MQTT ───────────────────────────────────────────────────
     void doConnectMqtt() {
+        // Confirm Wi-Fi still up before opening TCP (hotspot may have dropped).
+        if (!isWifiStillUp()) {
+#if DEBUG_ENABLED
+            Serial.println(F("[NET] Wi-Fi lost before MQTT — rejoining"));
+#endif
+            wmState = WM_WIFI_CONNECTING;
+            doScheduleRetry();
+            return;
+        }
+
         if (!tcpClient.connect(MQTT_HOST, MQTT_PORT)) {
 #if DEBUG_ENABLED
             Serial.println(F("[NET] TCP connect failed"));
+            Serial.println(F("[NET] Hint: phone hotspot may block outbound TCP 1883."));
+            Serial.println(F("[NET] Retry MQTT only (Wi-Fi kept)."));
 #endif
-            // Wi-Fi might have dropped — reinitialise
-            wmState = WM_WIFI_CONNECTING;
+            // Keep Wi-Fi; only retry MQTT/TCP. Rejoining every fail wastes time
+            // and can rate-limit the hotspot (see serial_debug5/7).
+            wmState = WM_MQTT_CONNECTING;
             doScheduleRetry();
             return;
         }
@@ -508,12 +665,15 @@ private:
         snprintf(willMsg, sizeof(willMsg),
                  "{\"v\":1,\"id\":\"%s\",\"status\":\"offline\"}", DEVICE_ID);
 
+        // Use MQTT_CLIENT_ID for the broker session — NOT DEVICE_ID.
+        // DEVICE_ID is only for topic paths. Sharing Client ID with MQTTX
+        // causes "Session taken over (Code: 142)".
         bool ok;
         if (strlen(MQTT_USER) > 0) {
-            ok = mqttClient.connect(DEVICE_ID, MQTT_USER, MQTT_PASSWORD,
+            ok = mqttClient.connect(MQTT_CLIENT_ID, MQTT_USER, MQTT_PASSWORD,
                                     topicStatus, 0, true, willMsg);
         } else {
-            ok = mqttClient.connect(DEVICE_ID, nullptr, nullptr,
+            ok = mqttClient.connect(MQTT_CLIENT_ID, nullptr, nullptr,
                                     topicStatus, 0, true, willMsg);
         }
 
@@ -523,8 +683,11 @@ private:
             backoffMs      = RECONNECT_BASE_MS;
 #if DEBUG_ENABLED
             Serial.println(F("[NET] MQTT connected!"));
+            Serial.print(F("[NET] Client ID: "));
+            Serial.println(F(MQTT_CLIENT_ID));
 #endif
-            mqttClient.subscribe(topicCmd);
+            // Subscribe with QoS 0; clear any stale inbox by also accepting retained commands.
+            mqttClient.subscribe(topicCmd, 0);
             delay(150);
             char onMsg[64];
             snprintf(onMsg, sizeof(onMsg),
@@ -536,14 +699,15 @@ private:
             Serial.println(mqttClient.state());
 #endif
             tcpClient.stop();
-            wmState = WM_WIFI_CONNECTING; // try full rejoin
+            wmState = WM_MQTT_CONNECTING;
             doScheduleRetry();
         }
     }
 
     void doOnDisconnect() {
         mqttConnected_ = false;
-        wmState        = WM_WIFI_CONNECTING;
+        // Prefer MQTT reconnect over full Wi-Fi rejoin when possible.
+        wmState = WM_MQTT_CONNECTING;
 #if DEBUG_ENABLED
         Serial.println(F("[NET] MQTT/TCP dropped. Reconnecting..."));
 #endif

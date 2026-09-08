@@ -172,7 +172,8 @@ For each 5V line (Mega D16, D22, D23, D24, D25, D26):
 arduino-kuku/
 ├── .gitignore               # Strict gitignore protecting secrets, .env, and debug logs
 ├── README.md                # Technical documentation (this file)
-├── MegaESP_Diagnostic.ino   # Standalone 6-step diagnostic sketch for ESP-01 UART & Wi-Fi
+├── MegaESP_Diagnostic/      # Standalone ESP-01 UART / Wi-Fi diagnostic sketch
+│   └── MegaESP_Diagnostic.ino
 ├── sketch_aug20a.ino        # Minimal LCD baseline display sketch
 │
 ├── .vscode/                 # IDE Configuration
@@ -469,14 +470,16 @@ Sent! Waiting for device ACK...
 
 You can test Kuku directly from any web browser without installing tools:
 
-1. Open the [MQTTX Web Client](https://mqttx.app/web-client).
-2. Click **+ New Connection**:
+1. Open the [MQTTX Web Client](https://mqttx.app/web-client) (or MQTTX Desktop).
+2. Click **+ New Connection** / edit **Kuku-Web**:
    - **Name**: `Kuku-Web`
    - **Protocol**: `wss://`
    - **Host**: `broker.emqx.io`
    - **Port**: `8084`
    - **Path**: `/mqtt`
    - **SSL/TLS**: `true`
+   - **Client ID**: leave MQTTX’s auto ID (e.g. `mqttx_06e840a2`) **or** set any unique value such as `kuku-web-01`.
+     **Never** use `mega1280-kuku-01` or `kuku-mcu-mega1280-kuku-01` — those belong to the Mega and cause **Code 142**.
    - **Username** & **Password**: Leave blank.
    - Click **Connect** (top right).
 3. Under **Subscriptions**, click **+ New Subscription**:
@@ -497,12 +500,14 @@ You can test Kuku directly from any web browser without installing tools:
    - Click the green **Send** button (paper airplane icon).
 5. The device will change face immediately and publish an acknowledgment to `kuku/mega1280-kuku-01/event`.
 
+> **Session taken over (Code: 142):** MQTTX and the Mega used the same Client ID. Mega session ID is `kuku-mcu-mega1280-kuku-01`. MQTTX must use a different ID (auto `mqttx_…` is fine). Topics still use `mega1280-kuku-01`.
+
 ---
 
 ### Running Hardware Diagnostics
 
 If you encounter wiring or modem issues:
-1. Open `MegaESP_Diagnostic.ino` in the Arduino IDE.
+1. Open `MegaESP_Diagnostic/MegaESP_Diagnostic.ino` in the Arduino IDE.
 2. Upload to the Mega.
 3. Open the Serial Monitor at **115200 baud**.
 4. The diagnostic will run a 6-step verification:
@@ -551,6 +556,7 @@ const mapping: Record<string, string> = {
 | Symptom | Cause | Solution |
 |---|---|---|
 | **LCD displays blank screen** | Contrast setting mismatch or loose wiring. | Adjust `#define LCD_CONTRAST` in `config.h` (typical values: 45–65). Verify all 5 voltage divider grounds. |
+| **MQTTX: Session taken over (Code: 142)** | MQTTX **Client ID** matches the Mega session ID. | Keep MQTTX auto ID (`mqttx_…`) or any unique ID. Mega uses `kuku-mcu-mega1280-kuku-01`. Topics stay `kuku/mega1280-kuku-01/#`. |
 | **LCD shows OFFLINE face** | MQTT connection has been lost for more than 60 seconds. | Verify Wi-Fi hotspot is running 2.4 GHz. Check broker reachability. Check status dot in bottom right. |
 | **Command published in MQTTX does not change face** | Missing Retain flag while device was momentarily reconnecting, or invalid emotion name. | Enable **Retain** flag in MQTTX. Verify emotion name matches one of the 8 supported enums (`happy`, `sad`, `angry`, `surprised`, `thinking`, `sleeping`, `neutral`, `offline`). |
 | **Connection indicator dot is hollow** | Wi-Fi connected, but MQTT is disconnected or reconnecting. | Check MQTT host/port in `secrets.h`. Verify carrier is not blocking port 1883. |
