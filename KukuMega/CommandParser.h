@@ -11,8 +11,28 @@
 #include "DisplayRenderer.h"  // for Emotion enum + emotionFromString
 
 // ── Parsed command structure ──────────────────────────────────────────
+// Command type: emotion (default), temp request, or buzzer beep.
+enum class CmdType : uint8_t { EMOTION = 0, TEMP = 1, BUZZ = 2, ALERT = 3, LIGHT = 4, AUTOSLEEP = 5, SCAN = 6, SCANREPORT = 7, HEALTH = 8, WIFISCAN = 9, SAY = 10, IR = 11, ROBOT = 12 };
+
 struct KukuCommand {
     int     version;             // "v" field
+    CmdType type;                // "cmd" field ("temp"/"buzz"), absent = emotion
+    uint16_t freq;               // buzz: Hz (clamped 50..10000)
+    uint16_t ms;                 // buzz: duration ms (clamped 10..3000)
+    int16_t alertC;              // alert: threshold C (clamped 0..100)
+    bool    on;                  // autosleep: enable flag
+    int8_t  irOn;                // ir: -1 unchanged, 0/1
+    int8_t  irSens;              // ir: -1 unchanged, 1..6
+    int8_t  irReact;             // ir: -1 unchanged, 0/1
+    int8_t  robotOn;             // robot: -1 status/unset, 0/1 set on (compat)
+    int8_t  robotMode;           // -1 unset, 0 off, 1 auto, 2 manual
+    char    robotAction[8];      // fwd|back|left|right|stop|scan|span
+    int16_t robotSpeed;          // -1 unset, 0..255
+    uint16_t robotMs;            // timed move ms; 0 = until stop / default turns
+    int8_t  pct;                 // autosleep: dark threshold %, -1 = unchanged
+    uint16_t secs;               // scan: duration seconds (5..600)
+    char    test[10];            // health: optional "test" (hang|nrf|lm35|ldr|espreset)
+    char    text[49];            // say: speech text (sanitised by the renderer)
     char    id[32];              // "id" field (request ID)
     Emotion emotion;             // parsed emotion
     uint32_t ttlSeconds;         // "ttl" field, 0 = none
@@ -60,6 +80,22 @@ static bool findIntVal(const char* json, const char* key, int32_t& outVal) {
     return true;
 }
 
+// Finds a JSON boolean (true/false). Returns true if found.
+static bool findBoolVal(const char* json, const char* key, bool& outVal) {
+    char pat[36];
+    snprintf(pat, sizeof(pat), "\"%s\"", key);
+    const char* p = strstr(json, pat);
+    if (!p) return false;
+    p += strlen(pat);
+    while (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n') p++;
+    if (*p != ':') return false;
+    p++;
+    while (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n') p++;
+    if (strncmp_P(p, PSTR("true"), 4) == 0)  { outVal = true;  return true; }
+    if (strncmp_P(p, PSTR("false"), 5) == 0) { outVal = false; return true; }
+    return false;
+}
+
 // ── CommandParser class ───────────────────────────────────────────────
 class CommandParser {
 public:
@@ -97,6 +133,142 @@ public:
 
         // ── Optional: id ──────────────────────────────────────────────
         findStringVal(buf, "id", cmd.id, sizeof(cmd.id));
+
+        // -- Optional: cmd (non-emotion commands) --------------------------
+        char cmdStr[12];
+        if (findStringVal(buf, "cmd", cmdStr, sizeof(cmdStr))) {
+            if (strcmp_P(cmdStr, PSTR("temp")) == 0) {
+                cmd.type  = CmdType::TEMP;
+                cmd.valid = true;
+                return cmd;
+            }
+            if (strcmp_P(cmdStr, PSTR("buzz")) == 0) {
+                int32_t f = 2000, d = 200;
+                findIntVal(buf, "freq", f);
+                findIntVal(buf, "ms", d);
+                if (f < 50) f = 50;
+                if (f > 10000) f = 10000;
+                if (d < 10) d = 10;
+                if (d > 3000) d = 3000;
+                cmd.type  = CmdType::BUZZ;
+                cmd.freq  = (uint16_t)f;
+                cmd.ms    = (uint16_t)d;
+                cmd.valid = true;
+                return cmd;
+            }
+            if (strcmp_P(cmdStr, PSTR("scan")) == 0) {
+                if (!findBoolVal(buf, "on", cmd.on)) return cmd;   // required
+                int32_t s = SCAN_DEFAULT_S;
+                findIntVal(buf, "secs", s);
+                if (s < 5) s = 5;
+                if (s > 600) s = 600;
+                cmd.type  = CmdType::SCAN;
+                cmd.secs  = (uint16_t)s;
+                cmd.valid = true;
+                return cmd;
+            }
+            if (strcmp_P(cmdStr, PSTR("scanreport")) == 0) {
+                cmd.type  = CmdType::SCANREPORT;
+                cmd.valid = true;
+                return cmd;
+            }
+            if (strcmp_P(cmdStr, PSTR("say")) == 0) {
+                if (!findStringVal(buf, "text", cmd.text, sizeof(cmd.text))) return cmd;
+                int32_t s = 10;
+                findIntVal(buf, "secs", s);
+                if (s < 2) s = 2;
+                if (s > 120) s = 120;
+                cmd.secs  = (uint16_t)s;
+                cmd.type  = CmdType::SAY;
+                cmd.valid = true;
+                return cmd;
+            }
+            if (strcmp_P(cmdStr, PSTR("wifiscan")) == 0) {
+                cmd.type  = CmdType::WIFISCAN;
+                cmd.valid = true;
+                return cmd;
+            }
+            if (strcmp_P(cmdStr, PSTR("health")) == 0) {
+                findStringVal(buf, "test", cmd.test, sizeof(cmd.test));
+                cmd.type  = CmdType::HEALTH;
+                cmd.valid = true;
+                return cmd;
+            }
+            if (strcmp_P(cmdStr, PSTR("light")) == 0) {
+                cmd.type  = CmdType::LIGHT;
+                cmd.valid = true;
+                return cmd;
+            }
+            if (strcmp_P(cmdStr, PSTR("ir")) == 0) {
+                bool b; int32_t v;
+                cmd.irOn = cmd.irSens = cmd.irReact = -1;
+                if (findBoolVal(buf, "on", b)) cmd.irOn = b ? 1 : 0;
+                if (findBoolVal(buf, "react", b)) cmd.irReact = b ? 1 : 0;
+                if (findIntVal(buf, "sens", v)) cmd.irSens = (int8_t)(v < 1 ? 1 : (v > 6 ? 6 : v));
+                cmd.test[0] = 0; findStringVal(buf, "test", cmd.test, sizeof(cmd.test));
+                cmd.secs = 10; if (findIntVal(buf, "secs", v)) cmd.secs = (uint16_t)(v < 1 ? 1 : (v > 120 ? 120 : v));
+                cmd.type  = CmdType::IR;
+                cmd.valid = true;
+                return cmd;
+            }
+            if (strcmp_P(cmdStr, PSTR("autosleep")) == 0) {
+                if (!findBoolVal(buf, "on", cmd.on)) return cmd;   // required
+                int32_t p = -1;
+                if (findIntVal(buf, "pct", p)) {
+                    if (p < 1) p = 1;
+                    if (p > 90) p = 90;
+                }
+                cmd.type  = CmdType::AUTOSLEEP;
+                cmd.pct   = (int8_t)p;
+                cmd.valid = true;
+                return cmd;
+            }
+            if (strcmp_P(cmdStr, PSTR("robot")) == 0) {
+                cmd.robotOn = -1;
+                cmd.robotMode = -1;
+                cmd.robotSpeed = -1;
+                cmd.robotMs = 0;
+                cmd.robotAction[0] = 0;
+                if (findBoolVal(buf, "on", cmd.on)) cmd.robotOn = cmd.on ? 1 : 0;
+                char modeStr[10];
+                if (findStringVal(buf, "mode", modeStr, sizeof(modeStr))) {
+                    if (!strcmp(modeStr, "off")) cmd.robotMode = 0;
+                    else if (!strcmp(modeStr, "auto")) cmd.robotMode = 1;
+                    else if (!strcmp(modeStr, "manual")) cmd.robotMode = 2;
+                }
+                findStringVal(buf, "action", cmd.robotAction, sizeof(cmd.robotAction));
+                int32_t sp = -1, dms = 0;
+                if (findIntVal(buf, "speed", sp)) {
+                    if (sp < 0) sp = 0;
+                    if (sp > 255) sp = 255;
+                    cmd.robotSpeed = (int16_t)sp;
+                }
+                if (findIntVal(buf, "ms", dms)) {
+                    if (dms < 0) dms = 0;
+                    if (dms > 60000) dms = 60000;
+                    cmd.robotMs = (uint16_t)dms;
+                }
+                cmd.type  = CmdType::ROBOT;
+                cmd.valid = true;
+                return cmd;
+            }
+            if (strcmp_P(cmdStr, PSTR("alert")) == 0) {
+                int32_t a = 0;
+                if (!findIntVal(buf, "tempC", a)) return cmd;   // required
+                if (a < 0) a = 0;
+                if (a > 100) a = 100;
+                cmd.type   = CmdType::ALERT;
+                cmd.alertC = (int16_t)a;
+                cmd.valid  = true;
+                return cmd;
+            }
+#if DEBUG_ENABLED
+            Serial.print(F("[CMD] Rejected: unknown cmd="));
+            Serial.println(cmdStr);
+#endif
+            return cmd;
+        }
+        cmd.type = CmdType::EMOTION;
 
         // ── Required: emotion ─────────────────────────────────────────
         char emStr[16];

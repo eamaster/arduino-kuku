@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+# OpenClaw VPS CLI wrapper for Kuku robot chassis control
+# Usage: kuku-robot on|off|auto|manual|status|fwd|back|left|right|stop|scan|span [speed N] [ms N]
+cd "$(dirname "$(readlink -f "$0")")" && exec node sensors.js robot "$@"
+

@@ -1,65 +1,264 @@
+#!/usr/bin/env node
+'use strict';
+
 const mqtt = require('mqtt');
-const path = require('path');
-require('dotenv').config({ path: path.join(__dirname, '.env') });
+const {
+  MQTT_URL,
+  MQTT_USER,
+  MQTT_PASSWORD,
+  DEVICE_ID,
+  CMD_VERSION,
+  CMD_MAX_BYTES,
+  VALID_EMOTIONS,
+  EMOTION_ALIASES,
+  ROBOT_ACTIONS,
+  topics,
+  makeClientId,
+} = require('./config');
 
-const MQTT_HOST = process.env.MQTT_HOST || 'broker.emqx.io';
-const MQTT_PORT = process.env.MQTT_PORT || 1883;
-const MQTT_USER = process.env.MQTT_USER || undefined;
-const MQTT_PASSWORD = process.env.MQTT_PASSWORD || undefined;
-const DEVICE_ID = process.env.DEVICE_ID || 'mega1280-kuku-01';
+const T = topics(DEVICE_ID);
 
-const TOPIC_CMD = `kuku/${DEVICE_ID}/command`;
-const TOPIC_EVENT = `kuku/${DEVICE_ID}/event`;
-const TOPIC_STATUS = `kuku/${DEVICE_ID}/status`;
+function printUsage(exitCode = 0) {
+  console.log(`
+Kuku Host CLI (Device: ${DEVICE_ID} | Broker: ${MQTT_URL})
 
-const VALID_EMOTIONS = ['neutral', 'happy', 'sad', 'angry', 'surprised', 'thinking', 'sleeping', 'offline'];
+Usage:
+  node send.js <emotion> [ttl_secs]
+  node send.js emotion <name> [ttl_secs]
+  node send.js say "<text>" [secs]
+  node send.js robot <on|off|auto|manual|status|${ROBOT_ACTIONS.join('|')}> [speed N] [ms N]
+  node send.js temp
+  node send.js light
+  node send.js buzz [freq_hz] [ms]
+  node send.js alert <tempC>
+  node send.js autosleep <on|off> [pct]
+  node send.js ir [status|on|off] [sens 1..6] [react on|off] [test carrier|led|stop]
+  node send.js health [hang|espreset|nrf|lm35|ldr]
+  node send.js wifiscan
+  node send.js scan <on|off> [secs]
+  node send.js scanreport
+  node send.js raw '<json>'
+  node send.js watch
 
-const emotion = process.argv[2] ? process.argv[2].toLowerCase().trim() : null;
+Valid emotions: ${VALID_EMOTIONS.join(', ')}
+`);
+  process.exit(exitCode);
+}
 
-if (!emotion || !VALID_EMOTIONS.includes(emotion)) {
-  console.log(`\nUsage: node send.js <emotion> [ttl_seconds]`);
-  console.log(`Valid emotions: ${VALID_EMOTIONS.join(', ')}`);
+const args = process.argv.slice(2);
+if (args.length === 0 || args[0] === '--help' || args[0] === '-h' || args[0] === 'help') {
+  printUsage(args.length === 0 ? 1 : 0);
+}
+
+const sub = args[0].toLowerCase().trim();
+
+if (sub === 'watch') {
+  const client = mqtt.connect(MQTT_URL, {
+    username: MQTT_USER,
+    password: MQTT_PASSWORD,
+    clientId: makeClientId('watch'),
+    clean: true,
+  });
+  client.on('connect', () => {
+    console.log(`[WATCH] Connected to ${MQTT_URL} — subscribed to ${T.all} (Ctrl+C to stop)`);
+    client.subscribe(T.all);
+  });
+  client.on('message', (topic, msg, pkt) => {
+    const tag = pkt.retain ? ' [retained]' : '';
+    console.log(`[${new Date().toISOString()}] ${topic}${tag}: ${msg.toString()}`);
+  });
+  client.on('error', (err) => console.error('[WATCH] MQTT error:', err.message));
+  return;
+}
+
+const reqId = `cli-${Date.now().toString(36)}`;
+let payload = null;
+let replyTopic = T.event;
+let timeoutMs = 8000;
+let multiPart = null; // 'wifiscan' | 'scanreport'
+
+function resolveEmotion(raw) {
+  const k = String(raw || '').toLowerCase().trim();
+  const mapped = EMOTION_ALIASES[k] || k;
+  return VALID_EMOTIONS.includes(mapped) ? mapped : null;
+}
+
+if (sub === 'emotion') {
+  const em = resolveEmotion(args[1]);
+  if (!em) printUsage(1);
+  payload = { v: CMD_VERSION, id: reqId, emotion: em };
+  const ttl = args[2] ? parseInt(args[2], 10) : 0;
+  if (ttl > 0) payload.ttl = ttl;
+} else if (resolveEmotion(sub)) {
+  const em = resolveEmotion(sub);
+  payload = { v: CMD_VERSION, id: reqId, emotion: em };
+  const ttl = args[1] ? parseInt(args[1], 10) : 0;
+  if (ttl > 0) payload.ttl = ttl;
+} else if (sub === 'say') {
+  const text = args[1];
+  if (!text) printUsage(1);
+  payload = { v: CMD_VERSION, id: reqId, cmd: 'say', text: String(text).slice(0, 48) };
+  if (args[2] != null) payload.secs = Math.max(2, Math.min(120, parseInt(args[2], 10) || 10));
+} else if (sub === 'robot') {
+  const act = (args[1] || 'status').toLowerCase();
+  let speed;
+  let ms;
+  for (let i = 2; i < args.length; i++) {
+    if (args[i] === 'speed' && args[i + 1] != null) speed = parseInt(args[++i], 10);
+    else if (args[i] === 'ms' && args[i + 1] != null) ms = parseInt(args[++i], 10);
+  }
+  if (act === 'on' || act === 'auto') {
+    payload = { v: CMD_VERSION, id: reqId, cmd: 'robot', on: true, mode: 'auto' };
+  } else if (act === 'off') {
+    payload = { v: CMD_VERSION, id: reqId, cmd: 'robot', on: false, mode: 'off' };
+  } else if (act === 'manual') {
+    payload = { v: CMD_VERSION, id: reqId, cmd: 'robot', mode: 'manual' };
+  } else if (act === 'status') {
+    payload = { v: CMD_VERSION, id: reqId, cmd: 'robot' };
+  } else if (ROBOT_ACTIONS.includes(act)) {
+    payload = { v: CMD_VERSION, id: reqId, cmd: 'robot', mode: 'manual', action: act };
+    if (speed != null && !Number.isNaN(speed)) payload.speed = Math.max(0, Math.min(255, speed));
+    if (ms != null && !Number.isNaN(ms)) payload.ms = Math.max(0, Math.min(60000, ms));
+    if (act === 'scan' || act === 'span') timeoutMs = 15000;
+  } else {
+    printUsage(1);
+  }
+} else if (sub === 'temp') {
+  payload = { v: CMD_VERSION, id: reqId, cmd: 'temp' };
+} else if (sub === 'light') {
+  payload = { v: CMD_VERSION, id: reqId, cmd: 'light' };
+} else if (sub === 'buzz') {
+  payload = { v: CMD_VERSION, id: reqId, cmd: 'buzz' };
+  if (args[1] != null) payload.freq = Math.max(50, Math.min(10000, parseInt(args[1], 10) || 2000));
+  if (args[2] != null) payload.ms = Math.max(10, Math.min(3000, parseInt(args[2], 10) || 200));
+} else if (sub === 'alert') {
+  const tempC = parseInt(args[1], 10);
+  if (Number.isNaN(tempC) || tempC < 0 || tempC > 100) printUsage(1);
+  payload = { v: CMD_VERSION, id: reqId, cmd: 'alert', tempC };
+} else if (sub === 'autosleep') {
+  const mode = (args[1] || '').toLowerCase();
+  if (mode !== 'on' && mode !== 'off') printUsage(1);
+  payload = { v: CMD_VERSION, id: reqId, cmd: 'autosleep', on: mode === 'on' };
+  if (args[2] != null) payload.pct = Math.max(1, Math.min(90, parseInt(args[2], 10) || 10));
+} else if (sub === 'ir') {
+  payload = { v: CMD_VERSION, id: reqId, cmd: 'ir' };
+  for (let i = 1; i < args.length; i++) {
+    const tok = args[i].toLowerCase();
+    if (tok === 'on' || tok === 'off') payload.on = tok === 'on';
+    else if (tok === 'status') { /* query only */ }
+    else if (tok === 'sens' && args[i + 1] != null) payload.sens = Math.max(1, Math.min(6, parseInt(args[++i], 10) || 2));
+    else if (tok === 'react' && args[i + 1] != null) payload.react = args[++i].toLowerCase() === 'on';
+    else if (tok === 'test' && args[i + 1] != null) payload.test = args[++i].toLowerCase();
+  }
+} else if (sub === 'health') {
+  payload = { v: CMD_VERSION, id: reqId, cmd: 'health' };
+  replyTopic = T.health;
+  if (args[1]) {
+    payload.test = args[1].toLowerCase();
+    if (payload.test === 'hang') replyTopic = T.event;
+  }
+} else if (sub === 'wifiscan') {
+  payload = { v: CMD_VERSION, id: reqId, cmd: 'wifiscan' };
+  timeoutMs = 18000;
+  multiPart = 'wifiscan';
+} else if (sub === 'scan') {
+  const mode = (args[1] || 'on').toLowerCase();
+  if (mode !== 'on' && mode !== 'off') printUsage(1);
+  payload = { v: CMD_VERSION, id: reqId, cmd: 'scan', on: mode === 'on' };
+  if (args[2] != null) payload.secs = Math.max(5, Math.min(600, parseInt(args[2], 10) || 60));
+} else if (sub === 'scanreport') {
+  payload = { v: CMD_VERSION, id: reqId, cmd: 'scanreport' };
+  multiPart = 'scanreport';
+} else if (sub === 'raw') {
+  if (!args[1]) printUsage(1);
+  try {
+    payload = JSON.parse(args[1]);
+  } catch (err) {
+    console.error('Invalid raw JSON:', err.message);
+    process.exit(1);
+  }
+} else {
+  printUsage(1);
+}
+
+const rawJson = JSON.stringify(payload);
+if (Buffer.byteLength(rawJson, 'utf8') > CMD_MAX_BYTES) {
+  console.error(`Command exceeds ${CMD_MAX_BYTES}-byte firmware limit (${Buffer.byteLength(rawJson, 'utf8')} bytes): ${rawJson}`);
   process.exit(1);
 }
 
-const ttl = process.argv[3] ? parseInt(process.argv[3], 10) : 0;
-const connectUrl = `mqtt://${MQTT_HOST}:${MQTT_PORT}`;
-
-console.log(`Connecting to ${connectUrl} (Device: ${DEVICE_ID})...`);
-
-const client = mqtt.connect(connectUrl, {
+console.log(`Connecting to ${MQTT_URL} (Device: ${DEVICE_ID})...`);
+const client = mqtt.connect(MQTT_URL, {
   username: MQTT_USER,
   password: MQTT_PASSWORD,
-  clientId: `kuku-cli-${Date.now()}`
+  clientId: makeClientId('cli'),
+  clean: true,
 });
 
+let specChunks = 0;
+
+const timer = setTimeout(() => {
+  console.error('Timeout waiting for device reply (device may be offline or busy).');
+  client.end(true);
+  process.exit(1);
+}, timeoutMs);
+
+function finish() {
+  clearTimeout(timer);
+  client.end();
+  process.exit(0);
+}
+
 client.on('connect', () => {
-  console.log('Connected to broker!');
-  client.subscribe(TOPIC_EVENT);
-
-  const payload = {
-    v: 1,
-    id: `cli-${Date.now()}`,
-    emotion: emotion
-  };
-  if (ttl > 0) payload.ttl = ttl;
-
-  console.log(`Sending emotion: "${emotion}" to ${TOPIC_CMD}...`);
-  client.publish(TOPIC_CMD, JSON.stringify(payload), () => {
-    console.log('Sent! Waiting for device ACK...');
+  client.subscribe([T.event, T.health], (err) => {
+    if (err) {
+      console.error('Subscribe failed:', err.message);
+      finish();
+      return;
+    }
+    console.log(`Publishing -> ${T.command}: ${rawJson}`);
+    if (payload.cmd === 'health' && payload.test === 'espreset') {
+      client.publish(T.command, rawJson, { qos: 0, retain: false }, () => {
+        console.log('ESP reset sent (device will drop and reconnect in ~10-15s).');
+        finish();
+      });
+      return;
+    }
+    client.publish(T.command, rawJson, { qos: 0, retain: false });
   });
 });
 
-client.on('message', (topic, msg) => {
-  if (topic === TOPIC_EVENT) {
-    console.log(`\n[ACK RECEIVED FROM KUKU]:`, msg.toString());
-    client.end();
-    process.exit(0);
+client.on('message', (topic, msg, pkt) => {
+  if (pkt.retain) return;
+  const text = msg.toString();
+  let j = null;
+  try { j = JSON.parse(text); } catch { return; }
+
+  if (multiPart === 'wifiscan' && topic === T.event && j.wifiscan === 'aps' && (!j.id || j.id === reqId)) {
+    console.log(`[REPLY ${j.part}/${j.of}] ${text}`);
+    if (j.part >= j.of) finish();
+    return;
+  }
+
+  if (multiPart === 'scanreport' && topic === T.event) {
+    if (j.scan === 'report' && (!j.id || j.id === reqId)) {
+      console.log(`[REPORT] ${text}`);
+    } else if (j.scan === 'spec') {
+      specChunks++;
+      console.log(`[SPEC ${specChunks}/3] ${text}`);
+      if (specChunks >= 3) finish();
+    }
+    return;
+  }
+
+  if (topic === replyTopic) {
+    if (j.id === payload.id || (payload.test === 'hang' && j.test === 'hang')) {
+      console.log(`[REPLY ${topic}]: ${text}`);
+      finish();
+    }
   }
 });
 
-setTimeout(() => {
-  console.log('Timeout waiting for ACK (device might be offline or busy).');
-  client.end();
-  process.exit(0);
-}, 5000);
+client.on('error', (err) => {
+  console.error('MQTT error:', err.message);
+});

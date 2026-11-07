@@ -1,18 +1,19 @@
 {
-  "name": "bridge",
-  "version": "1.0.0",
-  "description": "",
-  "main": "index.js",
-  "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1",
-    "send": "node send.js",
-    "demo": "npx ts-node bridge.ts"
-  },
-  "keywords": [],
-  "author": "",
-  "license": "ISC",
+  "name": "kuku-bridge",
+  "version": "1.8.42",
+  "description": "Host CLI, OpenClaw TypeScript bridge, and optional LAN MQTT broker/forwarder for KukuMega",
+  "main": "send.js",
   "type": "commonjs",
+  "scripts": {
+    "send": "node send.js",
+    "demo": "npx ts-node bridge.ts",
+    "typecheck": "npx tsc --noEmit --target ES2022 --module commonjs --esModuleInterop --strict bridge.ts",
+    "broker": "node local_mqtt_broker.mjs",
+    "lan-cloud": "node lan_cloud_bridge.mjs"
+  },
+  "license": "ISC",
   "dependencies": {
+    "aedes": "^1.2.0",
     "dotenv": "^17.4.2",
     "mqtt": "^5.15.2"
   },

@@ -1,14 +1,15 @@
 /* ================================================================
-   MegaESP_Diagnostic — Arduino Mega 1280 + ESP-01 Test
+   MegaESP_Diagnostic -- Arduino Mega 1280 + ESP-01 AT Hardware Test
    ================================================================
    NO SoftwareSerial needed! Uses built-in hardware Serial2.
 
-   WIRING:
-     ESP-01 VCC   -> Mega 3.3V
-     ESP-01 GND   -> Mega GND
-     ESP-01 CH_PD -> Mega 3.3V  (MUST be HIGH)
-     ESP-01 TX    -> Mega pin 17 (RX2)  — direct, no resistor
-     ESP-01 RX    -> Mega pin 16 (TX2)  — via voltage divider:
+   WIRING (authoritative):
+     ESP-01 VCC   -> MB102 3.3V rail (NEVER Mega 3.3V pin -- needs >250mA peaks)
+     ESP-01 GND   -> Common GND (Mega + MB102)
+     220uF cap    -> across ESP 3.3V and GND close to module
+     ESP-01 CH_PD, RST, GPIO0, GPIO2 -> 3.3V via 10k pull-up resistors
+     ESP-01 TX    -> Mega pin 17 (RX2)  -- direct, no resistor
+     ESP-01 RX    -> Mega pin 16 (TX2)  -- via 5V->3.3V voltage divider:
                      pin16 --[1kOhm]--+-- ESP RX
                                     [2.2kOhm]
                                       GND
@@ -18,11 +19,15 @@
    Processor     : ATmega1280
    ================================================================ */
 
-// Hardware Serial2 on Mega: TX2=pin16, RX2=pin17
-// No SoftwareSerial needed!
-
+#if __has_include("config.h")
+#include "config.h"
+#endif
+#ifndef PC_BAUD
 #define PC_BAUD   115200
+#endif
+#ifndef ESP_BAUD
 #define ESP_BAUD  115200
+#endif
 
 int passed = 0;
 int failed = 0;

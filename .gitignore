@@ -1,26 +1,41 @@
-# ──────────────────────────────────────────────
-#  Kuku Mega Arduino Project — .gitignore
-# ──────────────────────────────────────────────
+# =====================================================================
+#  Kuku Mega Arduino + OpenClaw Robot Project -- .gitignore
+# =====================================================================
 
-# NEVER commit real credentials
-KukuMega/secrets.h
-
-# Bridge .env file
+# Secrets & Environment (NEVER commit real credentials)
+**/secrets.h
+!KukuMega/secrets.example.h
 bridge/.env
+bridge/.env.*
+!bridge/.env.example
 
 # Node.js
 bridge/node_modules/
 bridge/dist/
 
-# Arduino build artefacts
+# Arduino / AVR Build Artifacts & Backups
 build/
+_build*/
+*.bak*
+bak-*/
 *.elf
 *.hex
 *.bin
+*.eep
+*.d
 
-# OS & Temp Logs
+# Local CLI binaries & archives
+tools/arduino-cli.exe
+tools/*.zip
+*.zip
+
+# Python / OS / Serial Capture Logs
+__pycache__/
+*.pyc
 .DS_Store
 Thumbs.db
-serial_debug*.txt
-serial_live*.txt
+serial_*.txt
+_serial_*.txt
+_compile_*.txt
+_upload_*.txt
 *.log

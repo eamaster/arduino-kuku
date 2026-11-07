@@ -93,6 +93,7 @@ public:
 
     Emotion getCurrentEmotion()  const { return currentEmotion; }
     bool    isOnline()           const { return mqttConnected; }
+    bool    hasActiveTtl()       const { return hasTtl; }
     bool    isDisplayingOffline() const { return displayingOffline; }
 
 private:
