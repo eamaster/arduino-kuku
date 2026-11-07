@@ -41,6 +41,8 @@
 // =====================================================================
 
 #include <Arduino.h>
+void kukuServoIdle();
+#define SERVO_IDLE_HOOK() kukuServoIdle()
 #include "config.h"
 #include "Health.h"
 #include "secrets.h"          // <-- copy secrets.example.h -> secrets.h and fill in
@@ -787,11 +789,18 @@ void onMqttMessage(char* topic, uint8_t* payload, unsigned int length) {
 }
 
 // -- setup() ----------------------------------------------------------
-// Keep US-pan servo pulses alive while WiFiMqttManager blocks in AT waits (CIPSTART).
+// Called from WiFiMqttManager::atCmd() -- MUST NOT read Serial2!
 void kukuNetIdle() {
+    kukuFeed();
 #if ROBOT_ENABLED
     nav.maintainPulses();
 #endif
+}
+
+// Called during 20 ms servo pulse frames -- drains inbound +IPD only when MQTT is up.
+void kukuServoIdle() {
+    kukuFeed();
+    if (net.isMqttConnected()) net.drainRx();
 }
 
 void setup() {
@@ -985,6 +994,7 @@ void loop() {
                     Serial.print(F(" st=")); Serial.print(nav.stateChar());
                     Serial.print(F(" cm=")); Serial.print(nav.distCm());
 #if IR_ENABLED
+                    Serial.print(F(" hole=")); Serial.print(nav.isHoleOrSpaceAtBottom() ? 1 : 0);
                     Serial.print(F(" irCliff=")); Serial.println(ir.rawCliff() ? 1 : 0);
 #else
                     Serial.println();

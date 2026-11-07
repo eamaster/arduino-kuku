@@ -206,21 +206,34 @@ const c = mqtt.connect(`mqtt://${HOST}:${PORT}`, {
 const wifiAps = [];
 let wifiHome = '';
 
+const acceptedIds = new Set([id]);
+let retryTimer = null;
+
 const timer = setTimeout(() => {
+  if (retryTimer) clearTimeout(retryTimer);
   console.log('Timeout waiting for ACK (device might be offline or busy).');
   c.end(true);
   process.exit(3);
 }, waitMs);
 
 c.on('connect', () => {
-  c.subscribe(T_EVT, (err) => {
+  c.subscribe(T_EVT, { qos: 1 }, (err) => {
     if (err) {
       console.error('Subscribe error:', err.message);
       clearTimeout(timer);
       c.end(true);
       process.exit(4);
     }
-    c.publish(T_CMD, JSON.stringify(payload));
+    setTimeout(() => {
+      c.publish(T_CMD, JSON.stringify(payload), { qos: 1, retain: false });
+      if (mode !== 'scan' && mode !== 'wifiscan' && !(mode === 'robot' && (payload.action === 'scan' || payload.action === 'span'))) {
+        retryTimer = setTimeout(() => {
+          const retryId = `${id.slice(0, 26)}-r1`;
+          acceptedIds.add(retryId);
+          c.publish(T_CMD, JSON.stringify({ ...payload, id: retryId }), { qos: 1, retain: false });
+        }, 4000);
+      }
+    }, 100);
   });
 });
 
@@ -238,7 +251,7 @@ c.on('message', (_topic, m, pkt) => {
     return;
   }
 
-  if (mode === 'wifiscan' && j.wifiscan === 'aps' && (!j.id || j.id === id)) {
+  if (mode === 'wifiscan' && j.wifiscan === 'aps' && (!j.id || acceptedIds.has(j.id))) {
     if (j.ok === false) {
       clearTimeout(timer);
       console.log(`Wi-Fi scan refused: ${m.toString()}`);
@@ -259,8 +272,9 @@ c.on('message', (_topic, m, pkt) => {
     return;
   }
 
-  if (j.id !== id) return;
+  if (!acceptedIds.has(j.id)) return;
   clearTimeout(timer);
+  if (retryTimer) clearTimeout(retryTimer);
 
   if (mode === 'emotion') {
     console.log(`[ACK RECEIVED FROM KUKU]: ${m.toString()}`);
@@ -319,7 +333,7 @@ function wifiOf(k) {
 }
 
 function onScan(j, m) {
-  if (j.id === id && j.cmd === 'scan') {
+  if (acceptedIds.has(j.id) && j.cmd === 'scan') {
     if (!j.ok) {
       console.log('Scan refused (NRF24 disabled or not detected):', m.toString());
       clearTimeout(timer);

@@ -19,6 +19,10 @@
 #include <Arduino.h>
 #include "config.h"
 
+#ifndef SERVO_IDLE_HOOK
+#define SERVO_IDLE_HOOK() do {} while (0)
+#endif
+
 static const uint32_t SERVO_FRAME_US = 20000UL;
 
 // Disconnect Timer2 compare-match outputs from D10 (OC2A) and D9 (OC2B).
@@ -68,7 +72,11 @@ inline uint16_t servoPulseFrameMeas(uint8_t pin, uint16_t highUs) {
     delayMicroseconds(highUs);
     digitalWrite(pin, LOW);
     uint16_t measured = (uint16_t)(micros() - tHi);
-    while ((uint32_t)(micros() - t0) < SERVO_FRAME_US) {}
+    while ((uint32_t)(micros() - t0) < SERVO_FRAME_US) {
+        if ((uint32_t)(micros() - t0) < (SERVO_FRAME_US - 500UL)) {
+            SERVO_IDLE_HOOK();
+        }
+    }
     return measured;
 }
 

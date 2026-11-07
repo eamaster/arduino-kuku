@@ -250,8 +250,19 @@ private:
         ensureBegun();
         if (!left_) return;
         forceEnable();
-        dirL_ = signToDir_((int8_t)(leftSign * (MOTOR_LEFT_POLARITY >= 0 ? 1 : -1)));
-        dirR_ = signToDir_((int8_t)(rightSign * (MOTOR_RIGHT_POLARITY >= 0 ? 1 : -1)));
+        uint8_t newDirL = signToDir_((int8_t)(leftSign * (MOTOR_LEFT_POLARITY >= 0 ? 1 : -1)));
+        uint8_t newDirR = signToDir_((int8_t)(rightSign * (MOTOR_RIGHT_POLARITY >= 0 ? 1 : -1)));
+        // Brief coast dead-time when reversing an active wheel to prevent H-bridge current spikes.
+        if (running_ && ((dirL_ != RELEASE && dirL_ != newDirL) ||
+                         (dirR_ != RELEASE && dirR_ != newDirR))) {
+            left_->setSpeed(0);
+            right_->setSpeed(0);
+            left_->run(RELEASE);
+            right_->run(RELEASE);
+            delay(15);
+        }
+        dirL_ = newDirL;
+        dirR_ = newDirR;
         uint8_t pwm = speed_;
         if (pwm < minPwmFloor) pwm = minPwmFloor;
         curPwm_ = pwm;

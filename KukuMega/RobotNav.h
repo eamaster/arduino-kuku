@@ -95,16 +95,23 @@ public:
             motors_.ensureBegun();
             motors_.setSpeed(MOTOR_SPEED_DEFAULT);
             motors_.forceEnable();
-            // Arm D23 cliff-assist immediately if D23 already sees ground; if starting on a
-            // non-reflective dark mat (D23 HIGH while TCRT D28 sees floor), arm as soon as D23 sees ground.
-            irGroundSeenInAuto_ = (ir_ && ir_->enabled() && !ir_->isCliff());
+            irGroundSeenInAuto_ = !isHoleOrSpaceAtBottom();
             motors_.dumpDiag("robot_auto");
-            st_ = NavState::DRIVE;
-            motors_.forward();
+            if (isHoleOrSpaceAtBottom()) {
+                motors_.stop();
+                st_ = NavState::CLIFF_HOLD;
 #if DEBUG_ENABLED
-            Serial.print(F("[NAV] mode AUTO -> DRIVE irGroundArmed="));
-            Serial.println(irGroundSeenInAuto_ ? 1 : 0);
+                Serial.println(F("[NAV] mode AUTO -> CLIFF_HOLD (hole/space at bottom!)"));
 #endif
+                maybeCliffEvt_();
+            } else {
+                st_ = NavState::DRIVE;
+                motors_.forward();
+#if DEBUG_ENABLED
+                Serial.print(F("[NAV] mode AUTO -> DRIVE irGroundArmed="));
+                Serial.println(irGroundSeenInAuto_ ? 1 : 0);
+#endif
+            }
             queueEvt_("{\"v\":1,\"cmd\":\"robot\",\"evt\":\"on\",\"on\":true,\"mode\":\"auto\"}");
         } else {
             motors_.ensureBegun();
@@ -161,7 +168,21 @@ public:
         uint16_t dur = ms ? ms : (uint16_t)MANUAL_MOVE_MS_DEF;
         if (!strcmp(action, "fwd") || !strcmp(action, "back") ||
             !strcmp(action, "left") || !strcmp(action, "right")) {
-            benchIgnoreCliff_ = true;
+            if (!strcmp(action, "fwd") && isHoleOrSpaceAtBottom()) {
+                motors_.stop();
+                st_ = NavState::IDLE;
+                manualUntil_ = 0;
+                pendingManualMs_ = 0;
+                clearManualDriveIgnore_();
+#if DEBUG_ENABLED
+                Serial.println(F("[NAV] MANUAL fwd REJECTED: hole/space at bottom (IR detection LED OFF)"));
+#endif
+                queueManualEvt_("fwd", false);
+                maybeCliffEvt_();
+                return false;
+            }
+
+            benchIgnoreCliff_ = (strcmp(action, "fwd") != 0); // protect forward, permit rescue reverse/turn
             motors_.ensureBegun();
             motors_.forceEnable();
             if (!strcmp(action, "fwd")) motors_.kickForward();
@@ -302,6 +323,17 @@ public:
 
     ChassisMotors& motors() { return motors_; }
 
+    // Instant check: true when either bottom IR sensor has lost ground reflection
+    // (i.e. one LED is off = hole/space/drop-off) or TCRT cliff is active.
+    // When true, the robot MUST stop moving forward.
+    bool isHoleOrSpaceAtBottom() const {
+        if (ir_ && ir_->enabled()) {
+            if (ir_->rawCliff() || ir_->isCliff()) return true;
+        }
+        if (tcrtRawCliff_()) return true;
+        return false;
+    }
+
     void loop() {
         servoReclaimTimer2();
         motors_.tickRamp();
@@ -353,7 +385,19 @@ public:
                 }
             }
 
-            if (!benchIgnoreCliff_ && cliffHit_()) {
+            if (st_ == NavState::MANUAL_MOVE && !strcmp(lastManualAction_, "fwd") && isHoleOrSpaceAtBottom()) {
+                motors_.stop();
+                st_ = NavState::IDLE;
+                manualUntil_ = 0;
+                pendingManualMs_ = 0;
+                clearManualDriveIgnore_();
+                lastManualAction_[0] = 0;
+#if DEBUG_ENABLED
+                Serial.println(F("[NAV] MANUAL fwd ABORTED: hole/space at bottom! Motors STOP."));
+#endif
+                maybeCliffEvt_();
+                logMotor_("MANUAL fwd hole stop");
+            } else if (!benchIgnoreCliff_ && isHoleOrSpaceAtBottom()) {
                 if (st_ != NavState::IDLE) {
                     motors_.stop();
                     st_ = NavState::IDLE;
@@ -367,19 +411,11 @@ public:
             return;
         }
 
-        // AUTO mode: priority stack = emergency > debounced cliff > ultrasonic obstacle > cruise
+        // AUTO mode: priority stack = emergency > hole/cliff > ultrasonic obstacle > cruise
         if (now - lastTick_ < NAV_TICK_MS) return;
         lastTick_ = now;
 
-        // Arm D23 cliff-assist as soon as reflective ground is observed in AUTO mode.
-        if (!irGroundSeenInAuto_ && ir_ && ir_->enabled() && !ir_->isCliff()) {
-            irGroundSeenInAuto_ = true;
-#if DEBUG_ENABLED
-            Serial.println(F("[NAV] D23 ground seen -> D23 cliff-assist armed"));
-#endif
-        }
-
-        if (cliffHit_()) {
+        if (isHoleOrSpaceAtBottom()) {
             const bool recovering =
                 (st_ == NavState::CLIFF_REVERSE) ||
                 (st_ == NavState::CLIFF_HOLD) ||
@@ -387,23 +423,17 @@ public:
                 (st_ == NavState::TURN_RIGHT) ||
                 (st_ == NavState::REVERSE);
             if (!recovering) {
-                bool tcrt = (tcrtCliffCnt_ >= 3);
-                bool irC = irCliff_();
                 const bool cooled = (now - lastCliffAction_ >= CLIFF_RETRIGGER_MS);
                 if (cooled) {
 #if DEBUG_ENABLED
-                    Serial.print(F("[NAV] CLIFF tcrt="));
-                    Serial.print(tcrt ? 1 : 0);
-                    Serial.print(F(" ir="));
-                    Serial.print(irC ? 1 : 0);
-                    Serial.println(F(" -> stop+reverse"));
+                    Serial.println(F("[NAV] CLIFF/HOLE -> stop+reverse"));
 #endif
                     motors_.stop();
                     motors_.backward();
                     st_ = NavState::CLIFF_REVERSE;
                     stateUntil_ = now + NAV_REVERSE_MS;
                     lastCliffAction_ = now;
-                    logMotor_("BACK cliff");
+                    logMotor_("BACK cliff/hole");
                     maybeCliffEvt_();
                 } else {
                     motors_.stop();
@@ -414,7 +444,7 @@ public:
             }
         } else if (st_ == NavState::CLIFF_HOLD) {
 #if DEBUG_ENABLED
-            Serial.println(F("[NAV] CLIFF clear -> DRIVE"));
+            Serial.println(F("[NAV] CLIFF/HOLE clear -> DRIVE"));
 #endif
             motors_.forward();
             st_ = NavState::DRIVE;
@@ -488,9 +518,15 @@ public:
                     logMotor_("BACK both");
                 } else if (!lBlocked && !rBlocked && cClear &&
                            (uint16_t)abs((int)distL_ - (int)distR_) <= margin) {
-                    motors_.forward();
-                    st_ = NavState::DRIVE;
-                    logMotor_("FWD clear");
+                    if (isHoleOrSpaceAtBottom()) {
+                        motors_.stop();
+                        st_ = NavState::CLIFF_HOLD;
+                        logMotor_("HOLD hole in decide");
+                    } else {
+                        motors_.forward();
+                        st_ = NavState::DRIVE;
+                        logMotor_("FWD clear");
+                    }
                 } else if (distL_ >= distR_ + margin || (!lBlocked && rBlocked)) {
                     motors_.turnLeft();
                     st_ = NavState::TURN_LEFT;
@@ -516,11 +552,11 @@ public:
         case NavState::TURN_LEFT:
         case NavState::TURN_RIGHT:
             if ((int32_t)(now - stateUntil_) >= 0) {
-                if (cliffTurnPending_ && cliffHit_()) {
+                if (cliffTurnPending_ || isHoleOrSpaceAtBottom()) {
                     cliffTurnPending_ = false;
                     motors_.stop();
                     st_ = NavState::CLIFF_HOLD;
-                    logMotor_("HOLD after cliff turn");
+                    logMotor_("HOLD after turn: hole present");
                 } else {
                     cliffTurnPending_ = false;
                     motors_.forward();
@@ -557,6 +593,13 @@ public:
     }
 
 private:
+    static void settleMs_(uint32_t ms) {
+        uint32_t t0 = millis();
+        while ((uint32_t)(millis() - t0) < ms) {
+            SERVO_IDLE_HOOK();
+        }
+    }
+
     void emitPhase_(uint16_t highUs, uint32_t phaseMs, const char* label) {
         Serial.print(F("[PULSE] BEGIN pin=D"));
         Serial.print((int)SERVO_PIN);
@@ -580,15 +623,15 @@ private:
 
     void lookAroundScan_(const char* tag) {
         burstThenStop_(SERVO_US_CCW, SERVO_BURST_MS_LEFT, SERVO_ANGLE_LEFT, "scan_L");
-        delay(SERVO_SETTLE_MS);
+        settleMs_(SERVO_SETTLE_MS);
         distL_ = pingCm();
 
         burstThenStop_(SERVO_US_CW, SERVO_BURST_MS_LEFT + SERVO_BURST_MS_RIGHT, SERVO_ANGLE_RIGHT, "scan_R");
-        delay(SERVO_SETTLE_MS);
+        settleMs_(SERVO_SETTLE_MS);
         distR_ = pingCm();
 
         burstThenStop_(SERVO_US_CCW, SERVO_BURST_MS_RIGHT, SERVO_ANGLE_CENTER, "scan_C");
-        delay(SERVO_SETTLE_MS);
+        settleMs_(SERVO_SETTLE_MS);
         distC_ = pingCm();
 
         finishScanLogAndEvt_(tag);
@@ -597,7 +640,7 @@ private:
     void moveAngleAndSettle_(uint8_t deg, const char* label) {
         emitPhase_(servoAngleToUs(deg), SERVO_HOLD_MS, label);
         servoCmd_ = deg;
-        if (SERVO_SETTLE_MS > 0) delay(SERVO_SETTLE_MS);
+        if (SERVO_SETTLE_MS > 0) settleMs_(SERVO_SETTLE_MS);
     }
 
     void lookAroundScan_(const char* tag) {
@@ -657,18 +700,11 @@ private:
 
     bool irCliff_() const {
         if (!ir_ || !ir_->enabled()) return false;
-        if (mode_ == RobotMode::AUTO && !irGroundSeenInAuto_) return false;
-        return ir_->isCliff();
+        return ir_->rawCliff() || ir_->isCliff();
     }
 
-    // 3-sample debounce on TCRT5000 (D28) + debounced IrProx (D23)
-    bool cliffHit_() {
-        if (tcrtRawCliff_()) {
-            if (tcrtCliffCnt_ < 3) tcrtCliffCnt_++;
-        } else {
-            tcrtCliffCnt_ = 0;
-        }
-        return (tcrtCliffCnt_ >= 3) || irCliff_();
+    bool cliffHit_() const {
+        return isHoleOrSpaceAtBottom();
     }
 
     void touchManual_() { lastManualCmd_ = millis(); }
@@ -691,14 +727,14 @@ private:
     }
 
     void maybeCliffEvt_() {
-        if (mode_ == RobotMode::MANUAL) return;
         uint32_t now = millis();
         if (now - lastCliffEvt_ < CLIFF_MQTT_MIN_MS) return;
         lastCliffEvt_ = now;
-        char b[80];
+        char b[96];
         snprintf_P(b, sizeof(b),
-                   PSTR("{\"v\":1,\"cmd\":\"robot\",\"evt\":\"cliff\",\"tcrt\":%u,\"ir\":%u}"),
-                   (tcrtCliffCnt_ >= 3) ? 1u : 0u, irCliff_() ? 1u : 0u);
+                   PSTR("{\"v\":1,\"cmd\":\"robot\",\"evt\":\"cliff\",\"hole\":1,\"ir\":%u,\"tcrt\":%u}"),
+                   (ir_ && (ir_->rawCliff() || ir_->isCliff())) ? 1u : 0u,
+                   tcrtRawCliff_() ? 1u : 0u);
         queueEvt_(b);
     }
 

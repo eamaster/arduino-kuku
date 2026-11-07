@@ -21,7 +21,11 @@ public:
         reset();
     }
     void reset() {
-        near_ = false; hist_ = 0; clr_ = 0; nearCount_ = 0; sweeps_ = 0; str_ = 0;
+        bool ground = readGroundPresent();
+        near_ = ground;
+        hist_ = ground ? 0xFF : 0x00;
+        clr_ = 0; nearCount_ = 0; sweeps_ = 0;
+        str_ = ground ? 8 : 0;
     }
     void setEnabled(bool on) {
         if (on != en_) { en_ = on; reset(); }
@@ -57,22 +61,24 @@ public:
         hist_ = (hist_ << 1) | (ground ? 1 : 0);
 
         if (!near_) {
-            // 3 of last 4 samples -> ground present
-            if (__builtin_popcount(hist_ & 0x0F) >= 3) {
+            // 2 of last 3 samples -> ground present (both LEDs lit)
+            if (__builtin_popcount(hist_ & 0x07) >= 2) {
                 near_ = true; clr_ = 0; nearCount_++; return 1;
             }
         } else {
+            // Fast 2-sample debounce when losing ground (one LED off = hole/space at bottom)
             clr_ = ground ? 0 : clr_ + 1;
-            if (clr_ >= 6) { near_ = false; hist_ = 0; return 2; }
+            if (clr_ >= 2) { near_ = false; hist_ = 0; return 2; }
         }
         return 0;
     }
 
-    // Legacy name "near" == ground reflection present (down-facing module).
+    // Legacy name "near" == ground reflection present (both LEDs lit).
     bool near() const { return near_; }
     bool groundPresent() const { return near_; }
-    bool isCliff() const { return en_ && !near_; }
-    // Instant (undebounced) cliff read for nav priority path.
+    // Cliff/hole active if debounced lost or raw pin reads open air (one LED off).
+    bool isCliff() const { return en_ && (!near_ || rawCliff()); }
+    // Instant (undebounced) cliff read: true when one LED is off (hole/space).
     bool rawCliff() const {
         if (!en_) return false;
         return !readGroundPresent();

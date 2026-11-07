@@ -1,8 +1,8 @@
 # Kuku Mega — Wi-Fi Expressive Companion & Autonomous/Teleoperated Robot
 
-**Firmware:** `1.8.42c-ser2-quiet` · **MCU:** Arduino Mega 1280 (`arduino:avr:mega:cpu=atmega1280`) · **Transport:** ESP-01 (`ESP8266` AT @ `115200` baud) + MQTT v3.1.1 · **AI / Cloud:** OpenClaw on VPS + Telegram + MQTTX
+**Firmware:** `1.9.0` · **MCU:** Arduino Mega 1280 (`arduino:avr:mega:cpu=atmega1280`) · **Transport:** ESP-01 (`ESP8266` AT @ `115200` baud) + MQTT v3.1.1 · **AI / Cloud:** OpenClaw on VPS + Telegram + MQTTX
 
-**Kuku** is an embedded physical companion and differential-drive robot built on an **Arduino Mega 1280**. It renders expressive animated faces, word-wrapped speech bubbles, and live sensor/navigation telemetry on a **Nokia 5110 (`PCD8544`)** LCD while driving a 2WD **L293D (`AFMotor`)** chassis equipped with a `270°`-FOV pan servo (`MG90S`), **HY-SRF05** ultrasonic ranger, dual ground/cliff IR sensors (**TCRT5000** + downward **HW-201**), **LM35** thermometer, **LDR** ambient light sensor, and passive chime **buzzer**.
+**Kuku** is an embedded physical companion and differential-drive robot built on an **Arduino Mega 1280**. It renders expressive animated faces, word-wrapped speech bubbles, and live sensor/navigation telemetry on a **Nokia 5110 (`PCD8544`)** LCD while driving a 2WD **L293D (`AFMotor`)** chassis (`M1`/`M2` at `976 Hz` Fast PWM) equipped with a `180°` positional pan servo (`SG90` / `MG90S`) on shield **`SERV_2` (`Mega D9`)**, **HY-SRF05** ultrasonic ranger, dual ground/cliff IR sensors (**TCRT5000** + downward **HW-201**), **LM35** thermometer, **LDR** ambient light sensor, and passive chime **buzzer**.
 
 Over Wi-Fi and MQTT, Kuku connects directly to cloud or LAN brokers to pair with **OpenClaw** on a Linux VPS (for AI-driven expressions, natural-language robot/sensor control, and rate-limited **Telegram** health/navigation alerts), **MQTTX (`mqttx.app`)**, and the local Node.js/TypeScript CLI in [`bridge/`](./bridge).
 
@@ -34,9 +34,9 @@ In production, the Mega's ESP-01 joins 2.4 GHz Wi-Fi via DHCP and opens a plain 
 ```mermaid
 flowchart LR
     subgraph Robot["Kuku Robot (Arduino Mega 1280)"]
-        MCU["KukuMega FW 1.8.42c<br/>Zero-heap C++ / Soft WDT"]
-        LCD["Nokia 5110 LCD<br/>PORTC D30-D34 (~3ms blit)"]
-        DRV["L293D Shield (M1/M2)<br/>+ MG90S Servo (D10)"]
+        MCU["KukuMega FW 1.9.0<br/>Zero-heap C++ / Soft WDT"]
+        LCD["Nokia 5110 LCD<br/>PORTC D30-D34 (~8.5ms blit)"]
+        DRV["L293D Shield (M1/M2 @ 976 Hz)<br/>+ 180° Servo on SERV_2 (D9)"]
         SNS["HY-SRF05 (D24/D26)<br/>HW-201 (D23) + TCRT5000 (D28)<br/>LM35 (A0) + LDR (A1) + Buzzer (D22)"]
         ESP["ESP-01 (ESP-AT)<br/>Serial2 D16/D17 @ 115200"]
         MCU --> LCD
@@ -94,21 +94,22 @@ arduino-kuku/
 │   ├── config.h                      # Authoritative pin assignments, thresholds & feature flags
 │   ├── secrets.example.h             # Safe template for Wi-Fi & MQTT credentials
 │   ├── secrets.h                     # Local untracked Wi-Fi & MQTT credentials (gitignored)
-│   ├── ServoPulse.h                  # Shared Timer2 COM2A/B reclaim & 50 Hz GPIO servo pulse generator
-│   ├── BootSelfTest.h                # Pre-MQTT electrical self-test for servo, US, cliff IR, LM35 & LDR
+│   ├── ServoPulse.h                  # Timer2 COM2A/B reclaim, 50 Hz GPIO servo driver & UART idle hook
+│   ├── Ultrasonic.h                  # Single-source HY-SRF05 trigger/echo helper with missed-echo retry
+│   ├── BootSelfTest.h                # Pre-MQTT electrical self-test for SERV_2 (D9), US, IR, LM35 & LDR
 │   ├── Buzzer.h                      # Non-blocking PROGMEM chime sequencer on D22 with Timer2 reclaim
 │   ├── CommandParser.h               # Zero-heap bounded JSON parser (<=160 B, 13 command types)
-│   ├── DisplayRenderer.h             # 84x48 PCD8544 faces, HUD, word-wrap speech & ~3ms PORTC bit-bang
+│   ├── DisplayRenderer.h             # 84x48 PCD8544 faces, HUD, word-wrap speech & PORTC bit-bang
 │   ├── Health.h                      # .init3 MCUSR capture, interrupt-only soft WDT & freeRam()
 │   ├── IR.h                          # Downward HW-201 ground/cliff sensor wrapper on D23
-│   ├── Motors.h                      # Lazy AFMotor M1/M2 driver, Timer1/3 PWM re-arm & kick-PWM moves
-│   ├── RobotNav.h                    # OFF/AUTO/MANUAL state machine, cliff hold & 270-deg US scan
+│   ├── Motors.h                      # Configurable AFMotor driver, 976 Hz Fast PWM & reversal dead-time
+│   ├── RobotNav.h                    # OFF/AUTO/MANUAL state machine, debounced cliff & 180-deg US scan
 │   ├── Scanner.h                     # Optional NRF24L01+ 126-channel 2.4 GHz RPD spectrum scanner
 │   ├── Sensors.h                     # LM35 (INTERNAL1V1) + LDR (DEFAULT 5V) ADC reference-settle manager
 │   ├── Settings.h                    # Wear-leveled EEPROM settings (0x10, magic + v3 + CRC-8)
 │   ├── StateManager.h                # Emotion state, TTL auto-revert & offline display delay
 │   ├── Voice.h                       # Optional DFPlayer Mini Serial3 driver (disabled by default)
-│   └── WiFiMqttManager.h             # Raw Serial2 ESP-AT state machine, streaming +IPD EspTcpClient & MQTT
+│   └── WiFiMqttManager.h             # Raw Serial2 ESP-AT state machine, full-duplex EspTcpClient & MQTT
 ├── bridge/                           # Host Node.js CLI, TypeScript Bridge & Optional LAN Broker
 │   ├── package.json                  # Scripts: send, demo, typecheck, broker, lan-cloud
 │   ├── .env.example                  # Safe template for broker & DEVICE_ID env vars
@@ -121,13 +122,14 @@ arduino-kuku/
 │   └── lan_cloud_bridge.mjs          # Optional loop-safe LAN <-> Cloud MQTT forwarder
 ├── vps/                              # OpenClaw Cloud VPS Integration & Deployment
 │   ├── deploy_vps.sh                 # Idempotent updater for ~/kuku-bridge/ & kuku-health-notify.service
+│   ├── sensors.js                    # Unified zero-hardcoding VPS MQTT CLI for all Kuku functions
 │   ├── health-notify-robotText.js    # Canonical Telegram formatter for robot boot/mode/nav events
 │   └── kuku-robot                    # VPS CLI wrapper invoking `node sensors.js robot "$@"`
 ├── diagnostics/                      # Standalone Hardware Isolation Sketches
 │   ├── MegaESP_Diagnostic/           # Serial2 ESP-01 baud auto-detect, AT+GMR, CWLAP & live passthrough
 │   ├── EspNetProbe/                  # Router gateway, DNS, and MQTT TCP (:1883) reachability probe
-│   ├── MotorOnlyTest/                # L293D shield M1/M2/M3/M4 & OCR1A/OCR3C register test
-│   ├── ServoPulseTest/               # Standalone D10/D9 50 Hz bit-bang & software scope verification
+│   ├── MotorOnlyTest/                # L293D shield M1/M2/M3/M4 & 976 Hz OCR1A/OCR3C register test
+│   ├── ServoPulseTest/               # Standalone SERV_2 (D9) & SER1 (D10) 50 Hz scope & angle test
 │   ├── LM35_Buzzer_Test/             # D22 passive buzzer + A0 LM35 5V vs 1.1V reference check
 │   ├── LDR_Diag/                     # A0..A3 raw ADC monitor & DEFAULT <-> INTERNAL1V1 settle profiler
 │   └── NRF_Diag/                     # SPI NRF24L01+ 126-channel RPD sweep test
@@ -143,13 +145,13 @@ arduino-kuku/
 
 | Subsystem | Module / Part | Mega Pin(s) | Direction / Signal Details |
 | :--- | :--- | :--- | :--- |
-| **Motor Shield** | L293D Shield v1 (`AFMotor`) | `D3, D4, D5, D6, D7, D8, D11, D12` | Stacked shield. `D7` = `MOTORENABLE` (`/OE`, active LOW), `D8` = `MOTORDATA`, `D12` = `MOTORLATCH`, `D4` = `MOTORCLK`. |
-| **Left Wheel** | TT DC Gearmotor (`M1`) | `D11` (`PB5` / `OC1A`) | Timer1 PWM (`OCR1A`). Constructed lazily on first robot activation. |
-| **Right Wheel** | TT DC Gearmotor (`M2`) | `D3` (`PE5` / `OC3C`) | Timer3 PWM (`OCR3C`). Constructed lazily on first robot activation. |
-| **US Pan Servo** | MG90S (`360°` continuous or `180°`) | `D10` (`PB4` / `OC2A` / `SERVO_2`) | Pure GPIO 50 Hz bit-bang via `ServoPulse.h` (`1000 µs` CW, `1500 µs` STOP, `2000 µs` CCW). |
+| **Motor Shield** | L293D Shield v1 (`AFMotor`) | `D3, D4, D5, D6, D7, D8, D11, D12` | Stacked shield. `D7` = `MOTORENABLE` (`/OE`, active LOW, read via `PINH4`), `D8` = `MOTORDATA`, `D12` = `MOTORLATCH`, `D4` = `MOTORCLK`. |
+| **Left Wheel** | TT DC Gearmotor (`M1`) | `D11` (`PB5` / `OC1A`) | Timer1 `976 Hz` 8-bit Fast PWM (`OCR1A`, `MOTOR_LEFT_POLARITY`). Constructed lazily on first robot activation. |
+| **Right Wheel** | TT DC Gearmotor (`M2`) | `D3` (`PE5` / `OC3C`) | Timer3 `976 Hz` 8-bit Fast PWM (`OCR3C`, `MOTOR_RIGHT_POLARITY`). Constructed lazily on first robot activation. |
+| **US Pan Servo** | `180°` Positional (`SG90` / `MG90S`) | `D9` (`PH6` / `OC2B` / shield `SERV_2`) | Pure GPIO 50 Hz bit-bang via `ServoPulse.h` (`155°` L / `90°` C / `25°` R, then detached `LOW` for `0 mA` idle). Shield `SER1` (`SERVO_1`) is `D10` (`PB4` / `OC2A`). |
 | **Wi-Fi / MQTT** | ESP-01 (`ESP8266` ESP-AT) | `D16` (`TX2`), `D17` (`RX2`) | Hardware `Serial2` @ `115200`. `D16` -> `1 kΩ / 2.2 kΩ` divider -> `ESP RXD`; `ESP TXD` -> `D17` direct. |
 | **Buzzer** | Passive Piezo + NPN Driver | `D22` | `tone()` via `Buzzer.h` (clamped `<= 400 ms` per note; never on `D8` because shield owns `D8`). |
-| **Ground IR** | HW-201 Digital IR | `D23` | Mounted **under chassis facing down**: `LOW` = floor reflection present, `HIGH` = cliff / open-air. |
+| **Ground IR** | HW-201 Digital IR | `D23` | Mounted **under chassis facing down**: 2 physical LEDs on sensor board (Power + Detection). Solid floor = **both LEDs lit** (`LOW`). Hole / space at bottom = **detection LED turns OFF** (`HIGH`), triggering instant forward-stop safety. |
 | **Ultrasonic** | HY-SRF05 | `D24` (`Trig`), `D26` (`Echo`) | Obstacle threshold `< 22 cm` (`US_OBSTACLE_CM`), clear `>= 30 cm` (`US_CLEAR_CM`), max `200 cm`. |
 | **Cliff IR** | TCRT5000 (`D0` digital) | `D28` | `INPUT_PULLUP`; `LOW` (`CLIFF_ACTIVE_LOW = 1`) = edge / cliff detected. |
 | **LCD Display** | Nokia 5110 (`PCD8544` 84×48) | `D30..D34` (`PORTC`) | `RST=D30, CE=D31, DC=D32, DIN=D33, CLK=D34` — **each** via an independent `1 kΩ / 2.2 kΩ` 5V->3.3V divider. |
@@ -162,7 +164,7 @@ arduino-kuku/
 
 1. **L293D Shield `EXT_PWR` & `PWR` Jumper OFF**: Power the motor shield exclusively through its `EXT_PWR` terminal block (e.g. 4×AA battery pack) and **remove the yellow `PWR` jumper** so motor stall current cannot brown out the Mega's USB 5V rail.
 2. **ESP-01 & Nokia 5110 on Dedicated `MB102 3.3V` Rail**: Never power the ESP-01 from the Mega's onboard `3.3V` pin (~50 mA max; ESP-01 Wi-Fi TX peaks exceed `250 mA`). Use an `MB102` `3.3V` rail with a **`220 µF` electrolytic capacitor** across `3.3V` and `GND` near the ESP-01, and pull `CH_PD`, `RST`, `GPIO0`, and `GPIO2` to `3.3V` through `10 kΩ` resistors.
-3. **MG90S Servo on `MB102 5V` Rail**: Supply servo `VCC` (red wire) from the `MB102 5V` rail rather than weak USB 5V (`BootSelfTest.h` emits `"servo":"pulse_ok_need_mb1025v"` as a reminder that MCU GPIO pulse verification proves software/electrical output, whereas physical horn torque requires solid 5V current).
+3. **`SERV_2` (`D9`) Servo on Solid 5V Rail**: Supply servo `VCC` (red wire) from a solid `5V` rail (e.g. `MB102 5V`), connect signal to shield **`SERV_2` (`Mega D9`)**, and tie `GND` together (`BootSelfTest.h` emits `"servo":"pulse_ok"` once the 10-frame electrical scope and `90°` centering frames pass).
 4. **Common Ground**: Tie `GND` of the Arduino Mega, `MB102` supply, and `EXT_PWR` battery pack together.
 
 ---
@@ -174,24 +176,24 @@ Careful timer partitioning prevents motor PWM, buzzer tones, servo pulses, and `
 | AVR Resource | Owner in `KukuMega` | Pins / Registers | Coexistence Rule |
 | :--- | :--- | :--- | :--- |
 | **Timer0** | Arduino Core | `millis()`, `micros()`, `delay()` | Left untouched so all non-blocking state machines keep accurate time. |
-| **Timer1** | `AFMotor` `M1` + Boot Scope | `D11` (`PB5` / `OC1A` / `OCR1A`) | Used once at early boot (`selftestScopePin_()`) before `AF_DCMotor` exists, then owned by `M1` (`Motors::rearmPwm()`). |
-| **Timer2** | `tone()` (`Buzzer.h`) | `D22` ISR; HW pins `D10` (`OC2A`), `D9` (`OC2B`) | **Critical:** `tone()` configures Timer2, whose hardware compare outputs share `D10` (`SERVO_2`) and `D9` (`SERVO_1`). `servoReclaimTimer2()` in [`ServoPulse.h`](./KukuMega/ServoPulse.h) clears `COM2A1:0` and `COM2B1:0` in `TCCR2A` after every `tone()`/`noTone()` and inside `Buzzer::loop()` / `RobotNav::servoTick_()`. |
-| **Timer3** | `AFMotor` `M2` | `D3` (`PE5` / `OC3C` / `OCR3C`) | Re-armed in `Motors::rearmPwm()` alongside `/OE` (`D7` LOW) on every kick move. |
+| **Timer1** | `AFMotor` `M1` + Boot Scope | `D11` (`PB5` / `OC1A` / `OCR1A`) | Used once at early boot (`selftestScopePin_()`) before `AF_DCMotor` exists, then owned by `M1` at `976 Hz` (`clk/64` 8-bit Fast PWM in `Motors::rearmPwm()`). |
+| **Timer2** | `tone()` (`Buzzer.h`) | `D22` ISR; HW pins `D9` (`OC2B`), `D10` (`OC2A`) | **Critical:** `tone()` configures Timer2, whose hardware compare outputs share shield **`SERV_2` (`D9` / `OC2B`)** and **`SER1` (`D10` / `OC2A`)**. `servoReclaimTimer2()` in [`ServoPulse.h`](./KukuMega/ServoPulse.h) clears `COM2A1:0` and `COM2B1:0` in `TCCR2A` after every `tone()`/`noTone()` and inside `Buzzer::loop()`. |
+| **Timer3** | `AFMotor` `M2` | `D3` (`PE5` / `OC3C` / `OCR3C`) | Re-armed at `976 Hz` (`clk/64` 8-bit Fast PWM) alongside `/OE` (`D7` LOW) on every move; `PINH`/`PINB` registers are read directly instead of `digitalRead()` to avoid `wiring_digital.c` `turnOffPWM()`. |
 | **Timer5** | *Intentionally Unused* | — | Standard `Servo.h` is **not used** so Timer5 ISRs never delay `Serial2` RX interrupts or fight `AFMotor`. |
 
 ---
 
 ## 5. Firmware Architecture (`KukuMega/`)
 
-- **Zero-Heap Memory Budget**: Uses ~`4.4 KB` (`54%`) of the ATmega1280's `8 KB` SRAM and ~`72.8 KB` (`57%`) of `126 KB` Flash. Dynamic `String` allocation and `ArduinoJson` heap trees are completely avoided in [`KukuMega/`](./KukuMega); all MQTT packets, AT commands, and JSON responses use bounded stack/static buffers and `PROGMEM` format strings (`snprintf_P` / `PSTR`).
-- **3 ms `PORTC` LCD Bit-Bang (`DisplayRenderer::showRaw()`)**: Standard `Adafruit_PCD8544::display()` takes `~63 ms` over `digitalWrite()`, which overflows the 64-byte `Serial2` RX ring buffer during `115200` baud `+IPD` bursts (`~5.5 ms` per 64 bytes). `DisplayRenderer.h` bit-bangs `PORTC` directly in **`~3 ms`** and skips non-urgent redraws whenever `Serial2.available() > 0`.
+- **Zero-Heap Memory Budget**: Uses ~`4.4 KB` (`54%`, leaving ~`3.1 KB` free runtime SRAM) of the ATmega1280's `8 KB` SRAM and ~`71.0 KB` (`55%`) of `126 KB` Flash. Dynamic `String` allocation and `ArduinoJson` heap trees are completely avoided in [`KukuMega/`](./KukuMega); all MQTT packets, AT commands, and JSON responses use bounded stack/static buffers and `PROGMEM` format strings (`snprintf_P` / `PSTR`).
+- **Fast `PORTC` LCD Bit-Bang (`DisplayRenderer::showRaw()`)**: Standard `Adafruit_PCD8544::display()` takes `~63 ms` over `digitalWrite()`, which overflows the 64-byte `Serial2` RX ring buffer during `115200` baud `+IPD` bursts (`~5.5 ms` per 64 bytes). `DisplayRenderer.h` bit-bangs `PORTC` directly in **`~8.5 ms`** and skips non-urgent redraws whenever `Serial2.available() > 0`.
   - **HUD Layout**: Temperature (`27.4C`, top-left), Ambient Light (`L45%`, top-right), Health Alert (`!`, bottom-left if any module is down), Robot Strip (`45c C D` = distance cm, servo `L/C/R`, state code, bottom-center), Ground IR indicator (`)` arc when floor reflection present), Connection Dot (`3×3` filled dot, bottom-right when MQTT connected), 8 animated blinking faces, and 3-line × 14-char word-wrapped speech bubble (`cmd:"say"`).
-- **Streaming `+IPD` TCP Client (`WiFiMqttManager.h`)**: Implements Arduino's `Client` interface (`EspTcpClient`) over raw `AT+CIPSTART` / `AT+CIPSEND` / `+IPD,<len>:` with a 256-byte ring buffer, exponential reconnect backoff (`2 s -> 60 s`), live `AT+CWJAP?` RSSI queries without dropping TCP, and live `AT+CWLAP` Wi-Fi AP scanning.
+- **Full-Duplex `+IPD` TCP Client (`WiFiMqttManager.h`)**: Implements Arduino's `Client` interface (`EspTcpClient`) over raw `AT+CIPSTART` / `AT+CIPSEND` / `+IPD,<len>:` with a 256-byte ring buffer, sliding control-only response window during `AT+CIPSEND` (so interleaved inbound commands never mask `SEND OK`), `SERVO_IDLE_HOOK()` UART draining during 20 ms servo frames, exponential reconnect backoff (`2 s -> 60 s`), live `AT+CWJAP?` RSSI queries, and live `AT+CWLAP` Wi-Fi AP scanning.
 - **Bootloader-Safe Soft Watchdog (`Health.h`)**: The stock `ATmegaBOOT_168_atmega1280` bootloader does not clear `MCUSR`/`WDE` on reset and will infinite-loop on a hardware WDT reset. `Health.h` places `mcusrInit()` in `.init3` to capture the reset cause (`por`, `ext`, `bor`, `wdt`, `soft`) and runs the AVR watchdog in **interrupt-only mode** (`WDIE`, `4 × 8 s = 24–32 s`), jumping cleanly to `0x0000` (`jmp 0`) if the main loop ever hangs.
 - **Navigation Modes (`RobotNav.h`)**:
-  - **`OFF` (`IDLE`)**: Default on boot (`ROBOT_AUTOSTART = 0`). Motors de-energized; ultrasonic distance still updates on LCD every `500 ms`; servo stays quiet at `1500 µs` STOP unless `span`/`scan` is requested.
-  - **`AUTO`**: Strict safety priority stack: **`Emergency Stop > Cliff (D23 HIGH or D28 LOW) > Ultrasonic Obstacle (< 22 cm) > Cruise`**. On cliff detection, Kuku reverses (`450 ms`), turns (`550 ms`), and if still over open air (e.g. sitting on a desk), enters **`CLIFF_HOLD` (`H`)** until solid ground returns—preventing table-edge falls, reverse thrashing, and Telegram spam. On ultrasonic obstacle `< 22 cm`, Kuku stops, performs a `270°`-FOV burst+STOP scan (`L ~135° -> R ~270° -> C`), and turns toward the clearer side.
-  - **`MANUAL`**: Driven by discrete commands (`fwd`, `back`, `left`, `right`, `stop`, `scan`, `span`). Timed moves default to `2500 ms` (`MANUAL_MOVE_MS_DEF`) at full kick-PWM (`255`, overcoming TT gearmotor static friction) with `benchIgnoreCliff_` active for the move window so desk/bench testing works even when `D23` sees open air. Automatically reverts to `OFF` after `30 s` of inactivity (`MANUAL_TIMEOUT_MS`).
+  - **`OFF` (`IDLE`)**: Default on boot (`ROBOT_AUTOSTART = 0`). Motors de-energized; ultrasonic distance updates on LCD every `500 ms`; `SERV_2` (`D9`) centers cleanly at `90°` (`1500 µs` for `480 ms`) on boot and detaches `LOW` (`0 mA` idle) until `span`/`scan` or `AUTO` obstacle avoidance runs.
+  - **`AUTO`**: Strict safety priority stack: **`Emergency Stop > Hole / Cliff (downward D23 HW-201 + D28 TCRT5000) > Ultrasonic Obstacle (< 22 cm) > Cruise`**. Whenever one IR LED turns off (hole or open space at bottom), forward movement stops immediately; Kuku reverses (`450 ms`), turns (`550 ms`), and if still over open air, enters **`CLIFF_HOLD` (`H`)** with motors stopped until solid ground returns. On ultrasonic obstacle `< 22 cm`, Kuku stops, performs a `180°` positional L/R/C scan on `SERV_2` (`155° -> 25° -> 90°`), and turns toward the clearer side with 15 ms H-bridge reversal dead-time.
+  - **`MANUAL`**: Driven by discrete commands (`fwd`, `back`, `left`, `right`, `stop`, `scan`, `span`). Whenever one IR LED turns off (hole/space at bottom), **forward movement (`fwd`) is strictly rejected and stopped immediately**, while rescue moves (`back`, `left`, `right`) remain permitted to steer away from the drop-off. Timed moves default to `1800 ms` (`MANUAL_MOVE_MS_DEF`) at full kick-PWM (`255`, overcoming TT gearmotor static friction), latched after `AT+CIPSEND` finishes so network TX latency never shortens wheel roll. Automatically reverts to `OFF` after `30 s` of inactivity (`MANUAL_TIMEOUT_MS`).
   - **Single-Character `st` State Codes**: `I`=IDLE, `D`=DRIVE, `S`=STOPPED, `L`=SCAN_LEFT, `C`=SCAN_CENTER, `R`=SCAN_RIGHT, `X`=DECIDE, `B`=REVERSE, `l`=TURN_LEFT, `r`=TURN_RIGHT, `E`=CLIFF_REVERSE, `H`=CLIFF_HOLD, `M`=MANUAL_MOVE.
 
 ---
@@ -232,11 +234,12 @@ Valid emotions: `neutral`, `happy`, `sad`, `angry`, `surprised`, `thinking`, `sl
 - **Start autonomous navigation (`AUTO`)**: `{"v":1,"id":"r-1","cmd":"robot","on":true,"mode":"auto"}`
 - **Stop robot (`OFF`)**: `{"v":1,"id":"r-2","cmd":"robot","on":false,"mode":"off"}`
 - **Enter manual mode (`MANUAL`)**: `{"v":1,"id":"r-3","cmd":"robot","mode":"manual"}`
-- **Manual drive / servo action** (`action`: `"fwd" | "back" | "left" | "right" | "stop" | "scan" | "span"`, optional `speed`: `0..255`, optional `ms`: `0..60000` [default `2500` ms]):
+- **Set cruise PWM speed (`0..255`, default `240`)**: `{"v":1,"id":"r-s","cmd":"robot","speed":220}`
+- **Manual drive / servo action** (`action`: `"fwd" | "back" | "left" | "right" | "stop" | "scan" | "span"`, optional `speed`: `0..255`, optional `ms`: `0..60000` [default `1800` ms]):
 ```json
-{"v":1,"id":"r-4","cmd":"robot","mode":"manual","action":"fwd","speed":255,"ms":2500}
+{"v":1,"id":"r-4","cmd":"robot","mode":"manual","action":"fwd","speed":255,"ms":1800}
 ```
-> `action:"span"` performs a visible `270°` L/R/C servo pan + ultrasonic ping without moving the wheels; `action:"scan"` stops motors, pans L/R/C, and emits an `evt:"scan"` packet with `{l, c, r}` distances in cm.
+> `action:"span"` and `action:"scan"` sweep the `180°` positional servo on `SERV_2` (`D9`) across `155°` (L) -> `25°` (R) -> `90°` (C) and return `{l, c, r}` ultrasonic distances in cm directly in the command ACK.
 
 #### 3. Speech Bubble on LCD (`"cmd": "say"`)
 Displays up to 3 word-wrapped lines (14 chars/line, max 48 chars; use `|` or `\n` for explicit line breaks) for `secs` (`2..120`, default `10`), then restores the face.
@@ -317,7 +320,7 @@ Runs `AT+CWLAP` while keeping MQTT TCP open (~8–12 s) and publishes chunked AP
 
 #### `kuku/<DEVICE_ID>/health` (`ready` / `reconnected` Retained; `hb` / `health` / `module` Non-Retained)
 ```json
-{"v":1,"type":"ready","fw":"1.8.42c-ser2-quiet","rst":"ext","joinMs":6420,"up":14,"ram":3712,"rssi":-58,"rc":0,"espRst":0,"cfg":[35,1,10,1,1,2,0],"lcdUs":[1180,2940],"blk":[0,0],"mod":{"lm35":1,"ldr":1,"esp":1,"ir":1,"lcd":"assumed"},"tempC":27.4,"lightPct":62}
+{"v":1,"type":"ready","fw":"1.9.0","rst":"ext","joinMs":12090,"up":15,"ram":3085,"rssi":-62,"rc":0,"espRst":0,"cfg":[32,1,10,1,1,2,0],"lcdUs":[8588,8468],"blk":[0,0],"mod":{"lm35":1,"ldr":1,"esp":1,"ir":1,"lcd":"assumed"},"tempC":27.4,"lightPct":32}
 ```
 - `cfg`: `[alertThresholdC, autoSleepOn, autoSleepPct, settingsFromEeprom, irOn, irSens, irReact]`
 - `lcdUs`: `[lastDrawUs, lastPushUs]`
@@ -326,18 +329,16 @@ Runs `AT+CWLAP` while keeping MQTT TCP open (~8–12 s) and publishes chunked AP
 #### Key `kuku/<DEVICE_ID>/event` Payloads
 - **Boot robot self-test** (published once after `ready`):
   ```json
-  {"v":1,"cmd":"robot","evt":"boot","fw":"1.8.42c-ser2-quiet","motors":"pwm_ok","servo":"pulse_ok_need_mb1025v","ir":1,"tcrt":1,"us_cm":48}
+  {"v":1,"cmd":"robot","evt":"boot","fw":"1.9.0","motors":"pwm_ok","servo":"pulse_ok","ir":0,"tcrt":1,"us_cm":48}
   ```
-- **Robot command ACK**:
+- **Robot command ACK** (includes `"l","c","r"` on `scan`/`span` and `"status":true` on silent queries):
   ```json
-  {"v":1,"id":"r-4","ok":true,"cmd":"robot","on":false,"mode":"manual","st":"M","cm":48,"action":"fwd"}
+  {"v":1,"id":"r-4","ok":true,"cmd":"robot","on":false,"mode":"manual","st":"M","cm":48,"spd":255,"action":"fwd"}
   ```
 - **Robot autonomous events**:
-  - Mode transitions: `{"v":1,"cmd":"robot","evt":"on","on":true,"mode":"auto"}` / `{"v":1,"cmd":"robot","evt":"off","on":false,"mode":"off"}` / `{"v":1,"cmd":"robot","evt":"manual","on":false,"mode":"manual"}`
-  - Manual action event: `{"v":1,"cmd":"robot","evt":"manual","action":"fwd","ok":true,"mode":"manual"}`
   - Cliff hold (rate-limited `1/min`, `AUTO` only): `{"v":1,"cmd":"robot","evt":"cliff","tcrt":0,"ir":1}`
   - Ultrasonic obstacle (rate-limited `1/min`): `{"v":1,"cmd":"robot","evt":"obstacle","cm":18}`
-  - Ultrasonic L/C/R scan result: `{"v":1,"cmd":"robot","evt":"scan","l":64,"c":45,"r":22}`
+  - Ultrasonic L/C/R scan result (`AUTO` mode): `{"v":1,"cmd":"robot","evt":"scan","l":96,"c":114,"r":6}`
 - **Environment events**:
   - High-temp alert: `{"v":1,"id":"mega1280-kuku-01","alert":"temp_high","tempC":36.2}`
   - Ambient light transition: `{"v":1,"id":"mega1280-kuku-01","light":"dark","lightPct":4}` (`"dark"` / `"bright"`)
@@ -353,10 +354,11 @@ On the Linux VPS running **OpenClaw**, Kuku's cloud companion stack resides in `
 
 | Path on VPS | Role |
 | :--- | :--- |
-| `~/kuku-bridge/.env` | Stores `MQTT_HOST`, `MQTT_PORT`, `DEVICE_ID`, and Telegram target settings (untracked). |
+| `~/kuku-bridge/.env` | Stores `MQTT_HOST`, `MQTT_PORT`, `MQTT_USER`, `MQTT_PASSWORD`, `DEVICE_ID`, and `KUKU_ALERT_TARGET` (untracked). |
 | `~/kuku-bridge/health-notify.js` | Persistent MQTT subscriber (`kuku/<DEVICE_ID>/#`) managed by `systemd --user` (`kuku-health-notify.service`). Watches `/status`, `/health`, and `/event` and posts deduplicated, rate-limited alerts to Telegram. |
-| `~/kuku-bridge/sensors.js` | One-shot MQTT command/ACK CLI invoked by OpenClaw skills (`temp`, `light`, `buzz`, `alert`, `autosleep`, `ir`, `health`, `wifiscan`, `robot`). |
-| `~/kuku-bridge/kuku-robot` | Executable wrapper (`exec node sensors.js robot "$@"`) supporting `on`, `off`, `auto`, `manual`, `status`, `fwd`, `back`, `left`, `right`, `stop`, `scan`, `span`, `[speed N]`, `[ms N]`. |
+| `~/kuku-bridge/sensors.js` | Unified zero-hardcoding MQTT CLI (`emotion`, `say`, `temp`, `light`, `buzz`, `alert`, `autosleep`, `ir`, `robot`, `wifiscan`, `scan`). |
+| `~/kuku-bridge/kuku-robot` | Executable wrapper (`exec node sensors.js robot "$@"`) supporting `on`, `off`, `auto`, `manual`, `status`, `speed N`, `fwd`, `back`, `left`, `right`, `stop`, `scan`, `span`, `[speed N]`, `[ms N]`. |
+| `~/kuku-bridge/kuku-{fwd,back,left,right,span,stop-motors,us-scan,say,emotion,wifiscan}` | Thin shell wrappers delegating directly to `kuku-robot` / `sensors.js` without hardcoded speeds or durations. |
 | `~/kuku-bridge/kuku-brain` | Periodic / on-demand "thought" generator (`kuku-brain now`) publishing short thoughts to Kuku's LCD via `cmd:"say"` + matching emotions. |
 | `~/.openclaw/skills/kuku-sensors/SKILL.md` | Teaches the OpenClaw agent how to query sensors, trigger chimes, and drive/pan Kuku via `sensors.js` and `kuku-robot`. |
 | `~/.openclaw/skills/kuku-face/SKILL.md` | Maps OpenClaw conversational emotions and speech bubbles to `kuku/<DEVICE_ID>/command`. |
@@ -367,18 +369,18 @@ On the Linux VPS running **OpenClaw**, Kuku's cloud companion stack resides in `
 
 | Trigger Source | Condition | Telegram Message | Cooldown Class |
 | :--- | :--- | :--- | :--- |
-| `/health` (`type:"ready"`) | First MQTT connect after MCU boot | `✅ Kuku online ...` (FW, reset cause, temp, RSSI) | `ready` (`2 min`) |
-| `/health` (`type:"reconnected"`) | Session restored after drop | `✅ Kuku reconnected ...` | `reconnected` (`2 min`) |
+| `/health` (`type:"ready"`) | First MQTT connect after MCU boot | `✅ Online fw=1.9.0 ...` (FW, reset cause, temp, RSSI) | `ready` (`10 min`) |
+| `/health` (`type:"reconnected"`) | Session restored after drop | `✅ Link OK ...` | `reconnected` (`2 min`) |
 | `/health` (`type:"module"`) | Sensor/ESP transitions `down` or `up` | `⚠️ Kuku: <Module> is DOWN` / `✅ Kuku: <Module> is back up` | `module` (`10 min`) |
 | `/status` LWT or silence | LWT `"offline"` for `3 min`, or zero packets for `12 min` | `❌ Kuku offline` (and `✅` recovery when traffic resumes) | `offline` (`30 min`) / `back` (`2 min`) |
-| `/event` (`cmd:"robot", evt:"boot"`) | `motors` = `pwm_ok` & `servo` starts with `pulse_ok` | `✅ Boot OK fw=<fw> motors=pwm_ok servo=pulse_ok_need_mb1025v` | `robot` (`8 s`) |
-| `/event` (`cmd:"robot", evt:"boot"`) | Self-test failure | `❌ Boot FAIL fw=<fw> motors=<m> servo=<s>` | `robot` (`8 s`) |
+| `/event` (`cmd:"robot", evt:"boot"`) | `motors` = `pwm_ok` & `servo` starts with `pulse_ok` | `✅ Boot OK fw=1.9.0 motors=pwm_ok servo=pulse_ok` | `ready` (`10 min`) |
+| `/event` (`cmd:"robot", evt:"boot"`) | Self-test failure | `❌ Boot FAIL fw=<fw> motors=<m> servo=<s>` | `ready` (`10 min`) |
 | `/event` (`cmd:"robot"`) | `AUTO` navigation started / stopped | `✅ Robot ON (auto)` / `⏹ Robot OFF` | `robot` (`8 s`) |
-| `/event` (`cmd:"robot"`) | Manual mode / action (`fwd`, `left`, `span`, ...) | `🕹️ Manual: ready` / `🕹️ Manual: <action>` | `robot` (`8 s`) |
+| `/event` (`cmd:"robot"`) | Manual mode / drive action (`fwd`, `left`, ...) | `🕹️ Manual: ready` / `🕹️ Manual: <action>` | `robot` (`8 s`) |
 | `/event` (`cmd:"robot", evt:"cliff"`) | Cliff detected in `AUTO` | `⚠️ Cliff hold (desk/open-air)` | `nav` (`60 s`) |
 | `/event` (`cmd:"robot", evt:"obstacle"`) | Ultrasonic obstacle `< 22 cm` in `AUTO` | `🧱 Obstacle ~<cm>cm — scanning` | `nav` (`60 s`) |
 
-*(High-frequency `evt:"scan"`, `drive`, `turn`, `reverse`, and `status` poll ACKs return `null` in [`vps/health-notify-robotText.js`](./vps/health-notify-robotText.js) so Telegram is never flooded.)*
+*(High-frequency `evt:"scan"`, `span`, `drive`, `turn`, `reverse`, and `status`/`speed` ACKs return `null` in [`vps/health-notify-robotText.js`](./vps/health-notify-robotText.js) so Telegram is never flooded.)*
 
 ### Deploying / Updating the VPS Stack
 
@@ -504,14 +506,15 @@ npm install
 ```powershell
 # Faces & speech bubble
 node send.js happy 30
-node send.js say "Ready to roll|Kuku v1.8.42c" 12
+node send.js say "Ready to roll|Kuku v1.9.0" 12
 
-# Robot modes, timed moves & 270-deg ultrasonic pan
+# Robot modes, timed moves & 180-deg ultrasonic pan
 node send.js robot status
 node send.js robot span
 node send.js robot scan
-node send.js robot fwd speed 255 ms 2500
-node send.js robot left speed 220 ms 700
+node send.js robot speed 240
+node send.js robot fwd speed 255 ms 1800
+node send.js robot left speed 220 ms 900
 node send.js robot stop
 node send.js robot auto
 node send.js robot off
@@ -574,9 +577,9 @@ When `DEBUG_ENABLED` is `1` in [`KukuMega/config.h`](./KukuMega/config.h), you c
 | Serial Command | Action |
 | :--- | :--- |
 | `nav` | Prints current `mode`, `en`, `st` state char, ultrasonic `cm`, and `irCliff` state. |
-| `span` *(or `servo`)* | Reclaims Timer2 and performs one full `270°`-FOV (`L -> R -> C`) servo burst+STOP pan. |
-| `mtest` *(or `motors`)* | Runs a bench forward/backward full-PWM motor test (`1.5 s` each, ignoring cliff) then stops. |
-| `fwd` / `back` / `left` / `right` | Executes a timed `2.5 s` manual move at full kick-PWM (`benchIgnoreCliff_ = true`). |
+| `span` *(or `servo`)* | Reclaims Timer2 and performs one `180°` positional (`155° L -> 25° R -> 90° C`) ultrasonic sweep on `SERV_2` (`D9`). |
+| `mtest` *(or `motors`)* | Runs a 4-way bench motor test (`fwd -> back -> left -> right` at full PWM, ignoring cliff) then stops. |
+| `fwd` / `back` / `left` / `right` | Executes a timed `1.8 s` manual move at full kick-PWM (`benchIgnoreCliff_ = true`). |
 | `stop` | Immediately halts motors and clears manual move timer. |
 | `scan` | Stops motors and runs an L/R/C ultrasonic look-around scan. |
 | `speed <0..255>` | Sets default motor PWM speed (e.g. `speed 220`). |
@@ -592,8 +595,8 @@ Each sketch in [`diagnostics/`](./diagnostics) compiles standalone in Arduino ID
 | :--- | :--- |
 | [`MegaESP_Diagnostic`](./diagnostics/MegaESP_Diagnostic/MegaESP_Diagnostic.ino) | Tests `Serial2` (`D16/D17`) ESP-01 communication at `115200` (auto-healing `9600` modules via `AT+UART_DEF`), checks `AT+GMR` & `AT+CWLAP`, and drops into live AT passthrough. |
 | [`EspNetProbe`](./diagnostics/EspNetProbe/EspNetProbe.ino) | Joins Wi-Fi, extracts `ESP_GATEWAY` from `AT+CIPSTA?`, and tests raw TCP `AT+CIPSTART` to `MQTT_HOST:MQTT_PORT`, `broker.emqx.io:1883`, gateway `:80`, and `1.1.1.1:443`. |
-| [`ServoPulseTest`](./diagnostics/ServoPulseTest/ServoPulseTest.ino) | Runs a 10-frame Timer1 electrical scope test on `D10` (`SERVO_2`), followed by `1.0 ms` CW / `1.5 ms` STOP / `2.0 ms` CCW sequences on `D10` and `D9`. |
-| [`MotorOnlyTest`](./diagnostics/MotorOnlyTest/MotorOnlyTest.ino) | Drives L293D terminals `M2`, `M3`, `M4`, and `M1` individually while dumping `MOTORENABLE`, `OCR1A`, and `OCR3C`. |
+| [`ServoPulseTest`](./diagnostics/ServoPulseTest/ServoPulseTest.ino) | Runs a 10-frame Timer1 electrical scope test on `SERV_2` (`D9`) and `SER1` (`D10`), followed by `155° / 90° / 25°` 50 Hz pulse verification. |
+| [`MotorOnlyTest`](./diagnostics/MotorOnlyTest/MotorOnlyTest.ino) | Drives L293D terminals `M2`, `M3`, `M4`, and `M1` individually at `976 Hz` Fast PWM while dumping `MOTORENABLE`, `OCR1A`, and `OCR3C`. |
 | [`LM35_Buzzer_Test`](./diagnostics/LM35_Buzzer_Test/LM35_Buzzer_Test.ino) | Exercises the `D22` passive buzzer (`2000 Hz` / `1000 Hz` + Timer2 reclaim) and cross-checks `A0` LM35 readings under `DEFAULT` (5V) vs `INTERNAL1V1` (1.1V). |
 | [`LDR_Diag`](./diagnostics/LDR_Diag/LDR_Diag.ino) | Streams `A0..A3` raw ADC values for 30 s, then profiles `DEFAULT <-> INTERNAL1V1` reference switching settle times. |
 | [`NRF_Diag`](./diagnostics/NRF_Diag/NRF_Diag.ino) | Verifies SPI connection to an optional `NRF24L01+` (`D48/D49`) and prints ASCII histograms of 2.4 GHz channel hits. |
@@ -607,7 +610,7 @@ Each sketch in [`diagnostics/`](./diagnostics) compiles standalone in Arduino ID
 | Symptom | Root Cause | Solution |
 | :--- | :--- | :--- |
 | **MQTTX or Mega disconnects with `Session taken over (Code: 142)`** | Two clients connected to the broker with the same MQTT `Client ID`. | Keep `MQTT_CLIENT_ID` (`kuku-mcu-...`) exclusive to `KukuMega/secrets.h`; use unique IDs (`mqttx_...`, `kuku-cli-...`) everywhere else. |
-| **Boot event reports `"servo":"pulse_ok_need_mb1025v"` and horn does not move on `span`** | MCU `D10` pulses passed electrical scope (`10/10`), so signal is good, but servo lacks 5V current or common ground. | Power servo red wire from **`MB102 5V`**, brown/black to **common `GND`**, orange signal to shield **`SERVO_2` (`D10`)**. |
+| **Servo horn does not move on `span` even though boot reports `"servo":"pulse_ok"`** | MCU `D9` pulses passed electrical scope (`10/10`), so signal is good, but servo is plugged into `SER1` (`D10`) or lacks 5V current / common ground. | Plug servo into shield **`SERV_2` (`Mega D9`)**, power red wire from solid `5V` (`MB102 5V`), and tie brown/black to **common `GND`**. |
 | **Boot reports `"motors":"pwm_ok"` (`OCR1A/OCR3C >= 220`, `OE=0`) but wheels stay still** | ATmega1280 timers and L293D `/OE` are working, so motor supply path is open. | Connect charged `4×AA` pack to shield **`EXT_PWR`**, keep shield **`PWR` jumper OFF**, verify common `GND` and `M1`/`M2` terminal screws. |
 | **Robot in `AUTO` backs up once and stays stopped (`st="H"`, `Cliff hold`)** | Robot is lifted on a desk/stand (`D23` HW-201 HIGH or `D28` TCRT5000 LOW = no floor reflection). | Place chassis on a light/reflective floor for `AUTO`, or use `MANUAL` actions (`fwd`, `back`, `left`, `right`) for bench testing. |
 | **Repeated click on Send in MQTTX is ignored (`[MSG] Duplicate dropped`)** | `isDuplicateCmd()` drops identical payloads arriving within `3000 ms` (`CMD_DEDUPE_MS`). | Wait 3 seconds between identical test clicks or change the `"id"` field. |

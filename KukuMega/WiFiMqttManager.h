@@ -128,25 +128,25 @@ public:
             Serial2.print(F("\r\n"));
 
             // Wait for '>' prompt, parsing any incoming +IPD bytes in the meantime.
-            // Also abort early on ERROR / busy.
+            // Guard '>' and AT status tokens against binary/text inside +IPD frames.
             char early[48]; uint8_t ei = 0; early[0] = '\0';
             uint32_t t = millis();
             while (millis() - t < AT_SEND_MS) {
                 kukuFeed();
                 if (Serial2.available()) {
                     char c = (char)Serial2.read();
-                    if (c == '>') {
+                    bool wasIpd = (_ipdState != IPD_IDLE);
+                    if (!wasIpd && c == '>') {
                         gotPrompt = true;
                         break;
                     }
                     handleChar(c);
-                    if (ei < sizeof(early) - 1) {
-                        early[ei++] = c;
-                        early[ei] = '\0';
-                    }
-                    if (strstr(early, "ERROR") || strstr(early, "FAIL") ||
-                        strstr(early, "busy") || strstr(early, "CLOSED")) {
-                        break;
+                    if (!wasIpd && _ipdState == IPD_IDLE) {
+                        appendTail(early, sizeof(early), ei, c);
+                        if (strstr(early, "ERROR") || strstr(early, "FAIL") ||
+                            strstr(early, "busy") || strstr(early, "CLOSED")) {
+                            break;
+                        }
                     }
                 }
             }
@@ -161,8 +161,8 @@ public:
         }
 
         // Send payload bytes, then MUST wait for SEND OK before returning.
-        // Without this, PubSubClient issues the next CIPSEND while ESP is busy
-        // and MQTT drops (matches serial_debug11: connect OK then CIPSEND timeout).
+        // Use a sliding control-only buffer so interleaved +IPD commands never
+        // fill `resp` and hide a trailing "SEND OK".
         Serial2.write(buf, size);
 
         char resp[64]; uint8_t ri = 0; resp[0] = '\0';
@@ -172,19 +172,19 @@ public:
             kukuFeed();
             if (Serial2.available()) {
                 char c = (char)Serial2.read();
+                bool wasIpd = (_ipdState != IPD_IDLE);
                 // Always parse +IPD / CLOSED while waiting.
                 handleChar(c);
-                if (ri < sizeof(resp) - 1) {
-                    resp[ri++] = c;
-                    resp[ri] = '\0';
-                }
-                if (strstr(resp, "SEND OK")) {
-                    sendOk = true;
-                    break;
-                }
-                if (strstr(resp, "SEND FAIL") || strstr(resp, "ERROR") ||
-                    strstr(resp, "CLOSED")) {
-                    break;
+                if (!wasIpd && _ipdState == IPD_IDLE) {
+                    appendTail(resp, sizeof(resp), ri, c);
+                    if (strstr(resp, "SEND OK")) {
+                        sendOk = true;
+                        break;
+                    }
+                    if (strstr(resp, "SEND FAIL") || strstr(resp, "ERROR") ||
+                        strstr(resp, "CLOSED")) {
+                        break;
+                    }
                 }
             }
         }
@@ -285,6 +285,15 @@ public:
     // Drop the TCP link without talking to the ESP (ESP is being reset).
     void abort() { _connected = false; _head = _tail = 0; _ipdState = IPD_IDLE; _tagIdx = 0; }
 private:
+    static void appendTail(char* buf, uint8_t cap, uint8_t& len, char c) {
+        if (len >= cap - 1) {
+            memmove(buf, buf + 1, cap - 2);
+            len = cap - 2;
+        }
+        buf[len++] = c;
+        buf[len] = '\0';
+    }
+
     void handleChar(char c) {
         g_espLastRxMs = millis();
         if (_ipdState == IPD_DATA) {
@@ -558,6 +567,7 @@ public:
         nextAttemptMs = millis();
     }
 
+    void drainRx() { tcpClient.available(); }
     bool         subscribedOk()     const { return subOk_; }
     uint16_t     connectCount()     const { return connects_; }
     uint16_t     dropCount()        const { return drops_; }

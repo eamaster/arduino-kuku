@@ -200,8 +200,11 @@ const client = mqtt.connect(MQTT_URL, {
 });
 
 let specChunks = 0;
+const acceptedIds = new Set(payload.id ? [payload.id] : []);
+let retryTimer = null;
 
 const timer = setTimeout(() => {
+  if (retryTimer) clearTimeout(retryTimer);
   console.error('Timeout waiting for device reply (device may be offline or busy).');
   client.end(true);
   process.exit(1);
@@ -209,26 +212,39 @@ const timer = setTimeout(() => {
 
 function finish() {
   clearTimeout(timer);
+  if (retryTimer) clearTimeout(retryTimer);
   client.end();
   process.exit(0);
 }
 
 client.on('connect', () => {
-  client.subscribe([T.event, T.health], (err) => {
+  client.subscribe([T.event, T.health], { qos: 1 }, (err) => {
     if (err) {
       console.error('Subscribe failed:', err.message);
       finish();
       return;
     }
-    console.log(`Publishing -> ${T.command}: ${rawJson}`);
-    if (payload.cmd === 'health' && payload.test === 'espreset') {
-      client.publish(T.command, rawJson, { qos: 0, retain: false }, () => {
-        console.log('ESP reset sent (device will drop and reconnect in ~10-15s).');
-        finish();
-      });
-      return;
-    }
-    client.publish(T.command, rawJson, { qos: 0, retain: false });
+    setTimeout(() => {
+      console.log(`Publishing -> ${T.command}: ${rawJson}`);
+      if (payload.cmd === 'health' && payload.test === 'espreset') {
+        client.publish(T.command, rawJson, { qos: 1, retain: false }, () => {
+          console.log('ESP reset sent (device will drop and reconnect in ~10-15s).');
+          finish();
+        });
+        return;
+      }
+      client.publish(T.command, rawJson, { qos: 1, retain: false });
+      if (!multiPart && payload.id && sub !== 'scan' && !(sub === 'robot' && (payload.action === 'scan' || payload.action === 'span'))) {
+        retryTimer = setTimeout(() => {
+          const retryId = `${String(payload.id).slice(0, 26)}-r1`;
+          const retryJson = JSON.stringify({ ...payload, id: retryId });
+          if (Buffer.byteLength(retryJson, 'utf8') <= CMD_MAX_BYTES) {
+            acceptedIds.add(retryId);
+            client.publish(T.command, retryJson, { qos: 1, retain: false });
+          }
+        }, 4000);
+      }
+    }, 100);
   });
 });
 
@@ -238,14 +254,14 @@ client.on('message', (topic, msg, pkt) => {
   let j = null;
   try { j = JSON.parse(text); } catch { return; }
 
-  if (multiPart === 'wifiscan' && topic === T.event && j.wifiscan === 'aps' && (!j.id || j.id === reqId)) {
+  if (multiPart === 'wifiscan' && topic === T.event && j.wifiscan === 'aps' && (!j.id || acceptedIds.has(j.id))) {
     console.log(`[REPLY ${j.part}/${j.of}] ${text}`);
     if (j.part >= j.of) finish();
     return;
   }
 
   if (multiPart === 'scanreport' && topic === T.event) {
-    if (j.scan === 'report' && (!j.id || j.id === reqId)) {
+    if (j.scan === 'report' && (!j.id || acceptedIds.has(j.id))) {
       console.log(`[REPORT] ${text}`);
     } else if (j.scan === 'spec') {
       specChunks++;
@@ -256,7 +272,7 @@ client.on('message', (topic, msg, pkt) => {
   }
 
   if (topic === replyTopic) {
-    if (j.id === payload.id || (payload.test === 'hang' && j.test === 'hang')) {
+    if ((j.id && acceptedIds.has(j.id)) || (payload.test === 'hang' && j.test === 'hang')) {
       console.log(`[REPLY ${topic}]: ${text}`);
       finish();
     }
