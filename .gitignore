@@ -32,6 +32,8 @@ tools/*.zip
 # Python / OS / Serial Capture Logs
 __pycache__/
 *.pyc
+_*.py
+KukuMega/_*.py
 .DS_Store
 Thumbs.db
 serial_*.txt

@@ -1,0 +1,11 @@
+{
+  "id": "kuku-direct-control",
+  "name": "Kuku Robot Direct Fast-Path Control",
+  "activation": {
+    "onStartup": true
+  },
+  "configSchema": {
+    "type": "object",
+    "additionalProperties": false
+  }
+}
