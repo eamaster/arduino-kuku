@@ -58,9 +58,16 @@ inline uint8_t servoReadPinFast(uint8_t pin = SERVO_PIN) {
     return digitalRead(pin) ? 1 : 0;
 }
 
-// Map 0..180 degrees to SERVO_US_MIN..SERVO_US_MAX (for positional 180 servos).
+// Map 0..180 degrees to SERVO_US_MIN..SERVO_US_MAX with safe physical clamping.
+// Clamped to [SERVO_SAFE_MIN_DEG, SERVO_SAFE_MAX_DEG] (total sweep <= 120 deg << 270 deg)
+// to prevent any 360 rotation or cable strain on the ultrasonic wiring.
 inline uint16_t servoAngleToUs(uint8_t deg) {
+#if defined(SERVO_SAFE_MIN_DEG) && defined(SERVO_SAFE_MAX_DEG)
+    if (deg < SERVO_SAFE_MIN_DEG) deg = SERVO_SAFE_MIN_DEG;
+    if (deg > SERVO_SAFE_MAX_DEG) deg = SERVO_SAFE_MAX_DEG;
+#else
     if (deg > 180) deg = 180;
+#endif
     return (uint16_t)(SERVO_US_MIN + ((uint32_t)deg * (SERVO_US_MAX - SERVO_US_MIN)) / 180UL);
 }
 

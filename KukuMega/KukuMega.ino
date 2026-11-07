@@ -974,6 +974,10 @@ void loop() {
                 } else if (!strcmp(sbuf, "mtest") || !strcmp(sbuf, "motors")) {
                     nav.motorBenchTest(1500);
                     Serial.println(F("[SERIAL] mtest done; robot OFF"));
+                } else if (!strcmp(sbuf, "center") || !strcmp(sbuf, "front")) {
+                    Buzzer::reclaimServoPin();
+                    nav.servoCenter(360);
+                    Serial.println(F("[SERIAL] servo centered at FRONT (90 deg)"));
                 } else if (!strcmp(sbuf, "span") || !strcmp(sbuf, "servo")) {
                     Buzzer::reclaimServoPin();
                     nav.forceIdlePan();
@@ -1000,7 +1004,7 @@ void loop() {
                     Serial.println();
 #endif
                 } else {
-                    Serial.println(F("[SERIAL] cmds: robot 1/0|manual|auto|off|nav|mtest|span|fwd|back|left|right|stop|scan|speed N"));
+                    Serial.println(F("[SERIAL] cmds: robot 1/0|manual|auto|off|nav|mtest|span|center|front|fwd|back|left|right|stop|scan|speed N"));
                 }
             }
             slen = 0;

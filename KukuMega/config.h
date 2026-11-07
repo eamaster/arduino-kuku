@@ -83,31 +83,34 @@
 #define SHIELD_SERVO_2_PIN     9
 #define SERVO_PIN             SHIELD_SERVO_2_PIN
 
-// Servo mode: 0 = standard 180 deg positional servo (SG90 / MG90S 180) on SERV_2 (D9);
-//             1 = 360 deg continuous-rotation servo (timed burst + 1500 us STOP).
-// GPIO bit-bang at 50 Hz via ServoPulse.h (no Servo.h/Timer5 ISR jitter on Serial2).
-// tone()/buzzer uses Timer2 -- ServoPulse.h reclaims COM2A & COM2B after every tone().
+// --- Ultrasonic Pan Servo (SERV_2 on Mega D9 / PH6 / Timer2 OC2B) ---
+// POSITIONAL SERVO ONLY (SG90 / MG90S 180/270). 360-degree continuous rotation
+// is strictly PROHIBITED because the HY-SRF05 ultrasonic wiring will wrap and snap.
+// Maximum watch-around spin is limited to ~120 deg (far below 270 deg) centered
+// at the FRONT position (90 deg) to watch around and avoid obstacles without clashing.
 #define SERVO_CONTINUOUS         0
-#define SERVO_180                (!SERVO_CONTINUOUS)
-#define SERVO_US_MIN          1000     // nominal 0 deg (or full CW in continuous mode)
-#define SERVO_US_MID          1500     // 90 deg center (or STOP in continuous mode)
-#define SERVO_US_MAX          2000     // nominal 180 deg (or full CCW in continuous mode)
+#if SERVO_CONTINUOUS
+#error "360 continuous rotation is strictly prohibited: ultrasonic wire will wrap!"
+#endif
+#define SERVO_180                1
+
+// Pulse range for 0..180 deg
+#define SERVO_US_MIN          1000     // nominal 0 deg
+#define SERVO_US_MID          1500     // 90 deg center front
+#define SERVO_US_MAX          2000     // nominal 180 deg
 #define SERVO_US_CW           SERVO_US_MIN
 #define SERVO_US_CCW          SERVO_US_MAX
 #define SERVO_US_STOP         SERVO_US_MID
-// Look-around angles for 180 deg horn with HY-SRF05 cable (~130 deg total sweep, avoids hard stops)
-#define SERVO_ANGLE_LEFT       155     // ~65 deg left of center (~1861 us)
-#define SERVO_ANGLE_CENTER      90     // forward center (1500 us)
-#define SERVO_ANGLE_RIGHT       25     // ~65 deg right of center (~1139 us)
-#define SERVO_HOLD_MS          480UL   // 50 Hz pulse train duration to reach angle, then LOW
+
+// Safe watch-around angles (strict hardware limits, total sweep = 120 deg << 270 deg):
+// Center is FRONT position (90 deg). Looking left/right sweeps +/-60 deg.
+#define SERVO_SAFE_MIN_DEG      30     // ~60 deg right of center (~1167 us)
+#define SERVO_SAFE_MAX_DEG     150     // ~60 deg left of center (~1833 us)
+#define SERVO_ANGLE_RIGHT       30     // watch right (~60 deg right)
+#define SERVO_ANGLE_CENTER      90     // FRONT position (straight ahead, 1500 us)
+#define SERVO_ANGLE_LEFT       150     // watch left (~60 deg left)
+#define SERVO_HOLD_MS          440UL   // 50 Hz pulse train duration to reach angle, then LOW
 #define SERVO_SETTLE_MS         60UL   // post-move settle before ultrasonic ping
-// Continuous-mode fallback constants (active only when SERVO_CONTINUOUS == 1)
-#define SERVO_FOV_MAX_DEG      270
-#define SERVO_LOOK_FOV_DEG     150
-#define SERVO_BURST_DEG         75
-#define SERVO_BURST_MS_LEFT    500UL
-#define SERVO_BURST_MS_RIGHT   500UL
-#define SERVO_STOP_MS          300UL
 // Optional periodic idle scan / boot full sweep (0 = quiet center-only on boot)
 #define SERVO_US_IDLE_SCAN       0
 #define SERVO_BOOT_FORCE_PAN     0

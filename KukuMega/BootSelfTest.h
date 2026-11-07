@@ -79,9 +79,9 @@ inline uint8_t selftestScopePin_() {
         uint32_t t0 = micros();
         TCNT1 = 0;
         digitalWrite(SERVO_BOOT_PIN, HIGH);
-        delayMicroseconds(500);
+        delayMicroseconds(750);
         uint8_t mid = servoReadPinFast(SERVO_BOOT_PIN);
-        delayMicroseconds(500);
+        delayMicroseconds(750);
         uint16_t ticks = TCNT1;
         digitalWrite(SERVO_BOOT_PIN, LOW);
         delayMicroseconds(5);

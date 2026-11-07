@@ -104,12 +104,10 @@ static void runPinSequence(uint8_t pin) {
   servoClaimPin(pin);
   delay(200);
 
-  runPhase(pin, SERVO_US_CW,   PHASE_MS, "1.0ms_CW");
-  runPhase(pin, SERVO_US_STOP, PHASE_MS, "1.5ms_STOP");
-  runPhase(pin, SERVO_US_CCW,  PHASE_MS, "2.0ms_CCW");
-  runPhase(pin, 1450,          3000UL,   "1.45ms_near_stop");
-  runPhase(pin, 1550,          3000UL,   "1.55ms_near_stop");
-  runPhase(pin, SERVO_US_STOP, 2000UL,   "1.5ms_STOP_final");
+  runPhase(pin, 1167, 1200UL, "30deg_right");
+  runPhase(pin, 1500, 1200UL, "90deg_front");
+  runPhase(pin, 1833, 1200UL, "150deg_left");
+  runPhase(pin, 1500, 1500UL, "90deg_front_final");
 
   digitalWrite(pin, LOW);
   Serial.print(F("[PULSE] === DONE pin=D"));

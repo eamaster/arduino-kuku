@@ -52,6 +52,7 @@ public:
         motors_.begin();
         servoClaimPin(SERVO_PIN);
         servoCmd_ = SERVO_ANGLE_CENTER;
+        servoCenter(360);
         tcrtCliffCnt_ = 0;
         irGroundSeenInAuto_ = false;
 #if ROBOT_AUTOSTART
@@ -84,7 +85,7 @@ public:
         if (m == RobotMode::OFF) {
             motors_.stop();
             st_ = NavState::IDLE;
-            servoCenter();
+            servoCenter(300);
 #if DEBUG_ENABLED
             Serial.println(F("[NAV] mode OFF -> IDLE motors STOP"));
 #endif
@@ -95,6 +96,7 @@ public:
             motors_.ensureBegun();
             motors_.setSpeed(MOTOR_SPEED_DEFAULT);
             motors_.forceEnable();
+            servoCenter(240); // align horn to FRONT before cruising
             irGroundSeenInAuto_ = !isHoleOrSpaceAtBottom();
             motors_.dumpDiag("robot_auto");
             if (isHoleOrSpaceAtBottom()) {
@@ -119,6 +121,7 @@ public:
             motors_.stop();
             st_ = NavState::IDLE;
             touchManual_();
+            servoCenter(200);
 #if DEBUG_ENABLED
             Serial.println(F("[NAV] mode MANUAL -> ready"));
 #endif
@@ -147,7 +150,16 @@ public:
             manualUntil_ = 0;
             pendingManualMs_ = 0;
             lastManualAction_[0] = 0;
+            servoCenter(200);
             queueManualEvt_("stop", true);
+            return true;
+        }
+        if (!strcmp(action, "center") || !strcmp(action, "front")) {
+            motors_.stop();
+            manualUntil_ = 0;
+            pendingManualMs_ = 0;
+            servoCenter(360);
+            queueManualEvt_("center", true);
             return true;
         }
         if (!strcmp(action, "scan")) {
@@ -310,13 +322,20 @@ public:
     char stateChar() const { static const char m[] = "IDSLCRXBlrEHM"; return m[(uint8_t)st_ < 13 ? (uint8_t)st_ : 0]; }
     uint16_t idlePing() { if (!enabled_) distC_ = pingCm(); return distC_; }
 
-    void attachForNav() {
+    void servoCenter(uint16_t holdMs = 300) {
         servoClaimPin(SERVO_PIN);
         servoCmd_ = SERVO_ANGLE_CENTER;
+        if (holdMs > 0) {
+            emitPhase_(servoAngleToUs(SERVO_ANGLE_CENTER), holdMs, "center_front");
+        }
+    }
+
+    void attachForNav() {
+        servoCenter(360);
         idleScanNext_ = millis() + SERVO_IDLE_SCAN_MS;
         Serial.print(F("[SERVO] nav attached on SERV_2 (D"));
         Serial.print((int)SERVO_PIN);
-        Serial.println(SERVO_CONTINUOUS ? F(") mode=CONTINUOUS") : F(") mode=180_POSITIONAL"));
+        Serial.println(F(") mode=180_POSITIONAL FRONT=90"));
     }
 
     void maintainPulses() { servoReclaimTimer2(); }
@@ -614,29 +633,6 @@ private:
         Serial.println(frames);
     }
 
-#if SERVO_CONTINUOUS
-    void burstThenStop_(uint16_t driveUs, uint32_t burstMs, uint8_t targetDeg, const char* label) {
-        emitPhase_(driveUs, burstMs, label);
-        emitPhase_(SERVO_US_STOP, SERVO_STOP_MS, "STOP_1500");
-        servoCmd_ = targetDeg;
-    }
-
-    void lookAroundScan_(const char* tag) {
-        burstThenStop_(SERVO_US_CCW, SERVO_BURST_MS_LEFT, SERVO_ANGLE_LEFT, "scan_L");
-        settleMs_(SERVO_SETTLE_MS);
-        distL_ = pingCm();
-
-        burstThenStop_(SERVO_US_CW, SERVO_BURST_MS_LEFT + SERVO_BURST_MS_RIGHT, SERVO_ANGLE_RIGHT, "scan_R");
-        settleMs_(SERVO_SETTLE_MS);
-        distR_ = pingCm();
-
-        burstThenStop_(SERVO_US_CCW, SERVO_BURST_MS_RIGHT, SERVO_ANGLE_CENTER, "scan_C");
-        settleMs_(SERVO_SETTLE_MS);
-        distC_ = pingCm();
-
-        finishScanLogAndEvt_(tag);
-    }
-#else
     void moveAngleAndSettle_(uint8_t deg, const char* label) {
         emitPhase_(servoAngleToUs(deg), SERVO_HOLD_MS, label);
         servoCmd_ = deg;
@@ -644,18 +640,21 @@ private:
     }
 
     void lookAroundScan_(const char* tag) {
+        // Safe watch-around: sweep is strictly limited to ~120 deg (way below 270 deg)
+        // 1. Look Left (150 deg, ~60 deg left of front)
         moveAngleAndSettle_(SERVO_ANGLE_LEFT, "scan_L");
         distL_ = pingCm();
 
+        // 2. Look Right (30 deg, ~60 deg right of front)
         moveAngleAndSettle_(SERVO_ANGLE_RIGHT, "scan_R");
         distR_ = pingCm();
 
-        moveAngleAndSettle_(SERVO_ANGLE_CENTER, "scan_C");
+        // 3. Return to FRONT position (90 deg, straight ahead)
+        moveAngleAndSettle_(SERVO_ANGLE_CENTER, "scan_front");
         distC_ = pingCm();
 
         finishScanLogAndEvt_(tag);
     }
-#endif
 
     void finishScanLogAndEvt_(const char* tag) {
         Serial.print(F("[US_SCAN] tag="));
@@ -683,11 +682,6 @@ private:
         idleScanNext_ = millis() + SERVO_IDLE_SCAN_MS;
     }
 #endif
-
-    void servoCenter() {
-        servoClaimPin(SERVO_PIN);
-        servoCmd_ = SERVO_ANGLE_CENTER;
-    }
 
     bool tcrtRawCliff_() const {
         int v = digitalRead(CLIFF_PIN);

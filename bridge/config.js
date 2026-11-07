@@ -64,6 +64,8 @@ const ROBOT_ACTIONS = Object.freeze([
   'stop',
   'scan',
   'span',
+  'center',
+  'front',
 ]);
 
 function topics(deviceId = DEVICE_ID) {

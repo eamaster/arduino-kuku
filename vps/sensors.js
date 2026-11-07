@@ -44,7 +44,7 @@ const EMOTION_ALIASES = Object.freeze({
   confused: 'thinking',
   error: 'offline',
 });
-const ROBOT_ACTIONS = Object.freeze(['fwd', 'back', 'left', 'right', 'stop', 'scan', 'span']);
+const ROBOT_ACTIONS = Object.freeze(['fwd', 'back', 'left', 'right', 'stop', 'scan', 'span', 'center', 'front']);
 
 function resolveEmotion(raw) {
   const k = String(raw || '').toLowerCase().trim();

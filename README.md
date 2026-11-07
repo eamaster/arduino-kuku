@@ -148,7 +148,7 @@ arduino-kuku/
 | **Motor Shield** | L293D Shield v1 (`AFMotor`) | `D3, D4, D5, D6, D7, D8, D11, D12` | Stacked shield. `D7` = `MOTORENABLE` (`/OE`, active LOW, read via `PINH4`), `D8` = `MOTORDATA`, `D12` = `MOTORLATCH`, `D4` = `MOTORCLK`. |
 | **Left Wheel** | TT DC Gearmotor (`M1`) | `D11` (`PB5` / `OC1A`) | Timer1 `976 Hz` 8-bit Fast PWM (`OCR1A`, `MOTOR_LEFT_POLARITY`). Constructed lazily on first robot activation. |
 | **Right Wheel** | TT DC Gearmotor (`M2`) | `D3` (`PE5` / `OC3C`) | Timer3 `976 Hz` 8-bit Fast PWM (`OCR3C`, `MOTOR_RIGHT_POLARITY`). Constructed lazily on first robot activation. |
-| **US Pan Servo** | `180°` Positional (`SG90` / `MG90S`) | `D9` (`PH6` / `OC2B` / shield `SERV_2`) | Pure GPIO 50 Hz bit-bang via `ServoPulse.h` (`155°` L / `90°` C / `25°` R, then detached `LOW` for `0 mA` idle). Shield `SER1` (`SERVO_1`) is `D10` (`PB4` / `OC2A`). |
+| **US Pan Servo** | `180°` Positional (`SG90` / `MG90S`) | `D9` (`PH6` / `OC2B` / shield `SERV_2`) | Pure GPIO 50 Hz bit-bang via `ServoPulse.h` (`150°` L / `90°` FRONT / `30°` R; total sweep = `120°` << `270°`, `360°` rotation prohibited to protect ultrasonic wiring, then detached `LOW` for `0 mA` idle). Shield `SER1` (`SERVO_1`) is `D10` (`PB4` / `OC2A`). |
 | **Wi-Fi / MQTT** | ESP-01 (`ESP8266` ESP-AT) | `D16` (`TX2`), `D17` (`RX2`) | Hardware `Serial2` @ `115200`. `D16` -> `1 kΩ / 2.2 kΩ` divider -> `ESP RXD`; `ESP TXD` -> `D17` direct. |
 | **Buzzer** | Passive Piezo + NPN Driver | `D22` | `tone()` via `Buzzer.h` (clamped `<= 400 ms` per note; never on `D8` because shield owns `D8`). |
 | **Ground IR** | HW-201 Digital IR | `D23` | Mounted **under chassis facing down**: 2 physical LEDs on sensor board (Power + Detection). Solid floor = **both LEDs lit** (`LOW`). Hole / space at bottom = **detection LED turns OFF** (`HIGH`), triggering instant forward-stop safety. |
@@ -192,7 +192,7 @@ Careful timer partitioning prevents motor PWM, buzzer tones, servo pulses, and `
 - **Bootloader-Safe Soft Watchdog (`Health.h`)**: The stock `ATmegaBOOT_168_atmega1280` bootloader does not clear `MCUSR`/`WDE` on reset and will infinite-loop on a hardware WDT reset. `Health.h` places `mcusrInit()` in `.init3` to capture the reset cause (`por`, `ext`, `bor`, `wdt`, `soft`) and runs the AVR watchdog in **interrupt-only mode** (`WDIE`, `4 × 8 s = 24–32 s`), jumping cleanly to `0x0000` (`jmp 0`) if the main loop ever hangs.
 - **Navigation Modes (`RobotNav.h`)**:
   - **`OFF` (`IDLE`)**: Default on boot (`ROBOT_AUTOSTART = 0`). Motors de-energized; ultrasonic distance updates on LCD every `500 ms`; `SERV_2` (`D9`) centers cleanly at `90°` (`1500 µs` for `480 ms`) on boot and detaches `LOW` (`0 mA` idle) until `span`/`scan` or `AUTO` obstacle avoidance runs.
-  - **`AUTO`**: Strict safety priority stack: **`Emergency Stop > Hole / Cliff (downward D23 HW-201 + D28 TCRT5000) > Ultrasonic Obstacle (< 22 cm) > Cruise`**. Whenever one IR LED turns off (hole or open space at bottom), forward movement stops immediately; Kuku reverses (`450 ms`), turns (`550 ms`), and if still over open air, enters **`CLIFF_HOLD` (`H`)** with motors stopped until solid ground returns. On ultrasonic obstacle `< 22 cm`, Kuku stops, performs a `180°` positional L/R/C scan on `SERV_2` (`155° -> 25° -> 90°`), and turns toward the clearer side with 15 ms H-bridge reversal dead-time.
+  - **`AUTO`**: Strict safety priority stack: **`Emergency Stop > Hole / Cliff (downward D23 HW-201 + D28 TCRT5000) > Ultrasonic Obstacle (< 22 cm) > Cruise`**. Whenever one IR LED turns off (hole or open space at bottom), forward movement stops immediately; Kuku reverses (`450 ms`), turns (`550 ms`), and if still over open air, enters **`CLIFF_HOLD` (`H`)** with motors stopped until solid ground returns. On ultrasonic obstacle `< 22 cm`, Kuku stops, performs a bounded positional L/R/C watch-around scan on `SERV_2` (`150° -> 30° -> 90°` FRONT), and turns toward the clearer side with 15 ms H-bridge reversal dead-time.
   - **`MANUAL`**: Driven by discrete commands (`fwd`, `back`, `left`, `right`, `stop`, `scan`, `span`). Whenever one IR LED turns off (hole/space at bottom), **forward movement (`fwd`) is strictly rejected and stopped immediately**, while rescue moves (`back`, `left`, `right`) remain permitted to steer away from the drop-off. Timed moves default to `1800 ms` (`MANUAL_MOVE_MS_DEF`) at full kick-PWM (`255`, overcoming TT gearmotor static friction), latched after `AT+CIPSEND` finishes so network TX latency never shortens wheel roll. Automatically reverts to `OFF` after `30 s` of inactivity (`MANUAL_TIMEOUT_MS`).
   - **Single-Character `st` State Codes**: `I`=IDLE, `D`=DRIVE, `S`=STOPPED, `L`=SCAN_LEFT, `C`=SCAN_CENTER, `R`=SCAN_RIGHT, `X`=DECIDE, `B`=REVERSE, `l`=TURN_LEFT, `r`=TURN_RIGHT, `E`=CLIFF_REVERSE, `H`=CLIFF_HOLD, `M`=MANUAL_MOVE.
 
@@ -239,7 +239,7 @@ Valid emotions: `neutral`, `happy`, `sad`, `angry`, `surprised`, `thinking`, `sl
 ```json
 {"v":1,"id":"r-4","cmd":"robot","mode":"manual","action":"fwd","speed":255,"ms":1800}
 ```
-> `action:"span"` and `action:"scan"` sweep the `180°` positional servo on `SERV_2` (`D9`) across `155°` (L) -> `25°` (R) -> `90°` (C) and return `{l, c, r}` ultrasonic distances in cm directly in the command ACK.
+> `action:"span"` and `action:"scan"` sweep the `180°` positional servo on `SERV_2` (`D9`) across `150°` (L) -> `30°` (R) -> `90°` (FRONT) and return `{l, c, r}` ultrasonic distances in cm directly in the command ACK.
 
 #### 3. Speech Bubble on LCD (`"cmd": "say"`)
 Displays up to 3 word-wrapped lines (14 chars/line, max 48 chars; use `|` or `\n` for explicit line breaks) for `secs` (`2..120`, default `10`), then restores the face.
@@ -577,7 +577,8 @@ When `DEBUG_ENABLED` is `1` in [`KukuMega/config.h`](./KukuMega/config.h), you c
 | Serial Command | Action |
 | :--- | :--- |
 | `nav` | Prints current `mode`, `en`, `st` state char, ultrasonic `cm`, and `irCliff` state. |
-| `span` *(or `servo`)* | Reclaims Timer2 and performs one `180°` positional (`155° L -> 25° R -> 90° C`) ultrasonic sweep on `SERV_2` (`D9`). |
+| `span` *(or `servo`)* | Reclaims Timer2 and performs one safe positional (`150° L -> 30° R -> 90° FRONT`) ultrasonic sweep on `SERV_2` (`D9`). |
+| `center` *(or `front`)* | Actively aligns and locks the servo horn straight ahead at `90°` FRONT (`1500 µs`). |
 | `mtest` *(or `motors`)* | Runs a 4-way bench motor test (`fwd -> back -> left -> right` at full PWM, ignoring cliff) then stops. |
 | `fwd` / `back` / `left` / `right` | Executes a timed `1.8 s` manual move at full kick-PWM (`benchIgnoreCliff_ = true`). |
 | `stop` | Immediately halts motors and clears manual move timer. |
@@ -595,7 +596,7 @@ Each sketch in [`diagnostics/`](./diagnostics) compiles standalone in Arduino ID
 | :--- | :--- |
 | [`MegaESP_Diagnostic`](./diagnostics/MegaESP_Diagnostic/MegaESP_Diagnostic.ino) | Tests `Serial2` (`D16/D17`) ESP-01 communication at `115200` (auto-healing `9600` modules via `AT+UART_DEF`), checks `AT+GMR` & `AT+CWLAP`, and drops into live AT passthrough. |
 | [`EspNetProbe`](./diagnostics/EspNetProbe/EspNetProbe.ino) | Joins Wi-Fi, extracts `ESP_GATEWAY` from `AT+CIPSTA?`, and tests raw TCP `AT+CIPSTART` to `MQTT_HOST:MQTT_PORT`, `broker.emqx.io:1883`, gateway `:80`, and `1.1.1.1:443`. |
-| [`ServoPulseTest`](./diagnostics/ServoPulseTest/ServoPulseTest.ino) | Runs a 10-frame Timer1 electrical scope test on `SERV_2` (`D9`) and `SER1` (`D10`), followed by `155° / 90° / 25°` 50 Hz pulse verification. |
+| [`ServoPulseTest`](./diagnostics/ServoPulseTest/ServoPulseTest.ino) | Runs a 10-frame Timer1 electrical scope test on `SERV_2` (`D9`) and `SER1` (`D10`), followed by bounded `150° / 90° / 30°` 50 Hz pulse verification. |
 | [`MotorOnlyTest`](./diagnostics/MotorOnlyTest/MotorOnlyTest.ino) | Drives L293D terminals `M2`, `M3`, `M4`, and `M1` individually at `976 Hz` Fast PWM while dumping `MOTORENABLE`, `OCR1A`, and `OCR3C`. |
 | [`LM35_Buzzer_Test`](./diagnostics/LM35_Buzzer_Test/LM35_Buzzer_Test.ino) | Exercises the `D22` passive buzzer (`2000 Hz` / `1000 Hz` + Timer2 reclaim) and cross-checks `A0` LM35 readings under `DEFAULT` (5V) vs `INTERNAL1V1` (1.1V). |
 | [`LDR_Diag`](./diagnostics/LDR_Diag/LDR_Diag.ino) | Streams `A0..A3` raw ADC values for 30 s, then profiles `DEFAULT <-> INTERNAL1V1` reference switching settle times. |
