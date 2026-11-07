@@ -1,25 +1,19 @@
 // =====================================================================
-// RobotNav.h -- obstacle avoidance + cliff priority for Kuku chassis.
-// HY-SRF05 on D24/D26, US pan servo on D10 (SERVO_2), TCRT5000 cliff on D28,
-// HW-201 IR D23 (down-facing ground/cliff, NOT front bumper) via IrProx +
-// TCRT5000 D28 cliff; motors via ChassisMotors; US obstacle stop/scan/turn.
-// Non-blocking state machine driven from loop().
+// RobotNav.h -- Autonomous obstacle/cliff navigation & manual drive
 //
-// Servo wiring (proven): VCC from MB102 5V, GND common, signal D10 / SERVO_2.
-// SERVO_CONTINUOUS (MG90S 360): 1000us=CW, 1500us=STOP, 2000us=CCW (speed).
-//   Look-around = ~270deg FOV bursts (135 L/R from center) then hard STOP 1500 + ping.
-//   NEVER hold 1000/2000 for seconds (that multi-spins). Calibrate SERVO_BURST_MS_*.
-// SERVO_180: positional 1000=0 / 1500=90 / 2000=180 angle holds (swap horn first).
-//
-// Servo.h NEVER used. SERVO_2/D10 bit-bang (PulseTest twin).
-// Mega D10 == PB4 == Timer2 OC2A -- COM2A cleared so PWM cannot steal the pin.
-// AFMotor deferred until chassis drive. Scan/idle pan use BLOCKING PulseTest frames
-// so WiFi AT delays cannot starve the 50 Hz train mid-move.
+// Hardware:
+//   - L293D Shield M1 (left, D11) & M2 (right, D3) via ChassisMotors (~1 kHz PWM)
+//   - Shield SERV_2 (Mega D9 / PH6 / OC2B): 180 deg ultrasonic pan servo via ServoPulse.h
+//   - HY-SRF05 ultrasonic (Trig D24, Echo D26) via Ultrasonic.h
+//   - TCRT5000 cliff sensor (D28, active-LOW = cliff)
+//   - HW-201 downward IR (D23, active-LOW = ground reflection) via IrProx
 // =====================================================================
 #pragma once
+
 #include <Arduino.h>
 #include "config.h"
 #include "ServoPulse.h"
+#include "Ultrasonic.h"
 #include "Motors.h"
 #include "Voice.h"
 #include "IR.h"
@@ -37,12 +31,10 @@ enum class NavState : uint8_t {
     TURN_LEFT,
     TURN_RIGHT,
     CLIFF_REVERSE,
-    CLIFF_HOLD,      // motors STOP until ground returns (desk/open-air)
-    MANUAL_MOVE      // timed manual fwd/back/left/right
+    CLIFF_HOLD,
+    MANUAL_MOVE
 };
 
-// AUTO priority: emergency stop > cliff (D23|D28) > US obstacle > cruise.
-// MANUAL: cmds drive without auto-nav until auto on or timeout; cliff e-stops unless mtest.
 enum class RobotMode : uint8_t { OFF = 0, AUTO = 1, MANUAL = 2 };
 
 class RobotNav {
@@ -50,26 +42,20 @@ public:
     RobotNav() : st_(NavState::IDLE), mode_(RobotMode::OFF), enabled_(false),
                  distC_(0), distL_(0), distR_(0),
                  stateUntil_(0), lastTick_(0), lastPhrase_(0),
-                 servoCmd_(SERVO_ANGLE_CENTER),
-                 pulseUs_(SERVO_US_STOP), nextPulseUs_(0),
-                 idleScanNext_(0) {}
+                 servoCmd_(SERVO_ANGLE_CENTER), idleScanNext_(0) {}
 
     void begin(IrProx* ir, VoicePlayer* voice) {
         ir_ = ir;
         voice_ = voice;
-        pinMode(US_TRIG_PIN, OUTPUT);
-        digitalWrite(US_TRIG_PIN, LOW);
-        pinMode(US_ECHO_PIN, INPUT);
+        ultrasonicInitPins();
         pinMode(CLIFF_PIN, INPUT_PULLUP);
         motors_.begin();
         servoClaimPin(SERVO_PIN);
-        pulseUs_ = SERVO_US_STOP;
         servoCmd_ = SERVO_ANGLE_CENTER;
+        tcrtCliffCnt_ = 0;
+        irGroundSeenInAuto_ = false;
 #if ROBOT_AUTOSTART
-        mode_ = RobotMode::AUTO;
-        enabled_ = true;
-        st_ = NavState::DRIVE;
-        motors_.forward();
+        setMode(RobotMode::AUTO);
 #else
         mode_ = RobotMode::OFF;
         enabled_ = false;
@@ -83,8 +69,6 @@ public:
     }
 
     void setMode(RobotMode m) {
-        // Re-asserting MANUAL must NOT stop an in-flight timed fwd (MQTT often
-        // sends mode=manual with every action).
         if (m == mode_ && m == RobotMode::MANUAL) {
             touchManual_();
             return;
@@ -94,6 +78,9 @@ public:
         enabled_ = (m == RobotMode::AUTO);
         benchIgnoreCliff_ = false;
         manualUntil_ = 0;
+        pendingManualMs_ = 0;
+        tcrtCliffCnt_ = 0;
+
         if (m == RobotMode::OFF) {
             motors_.stop();
             st_ = NavState::IDLE;
@@ -101,17 +88,22 @@ public:
 #if DEBUG_ENABLED
             Serial.println(F("[NAV] mode OFF -> IDLE motors STOP"));
 #endif
-            if (prev != RobotMode::OFF)
+            if (prev != RobotMode::OFF) {
                 queueEvt_("{\"v\":1,\"cmd\":\"robot\",\"evt\":\"off\",\"on\":false,\"mode\":\"off\"}");
+            }
         } else if (m == RobotMode::AUTO) {
             motors_.ensureBegun();
+            motors_.setSpeed(MOTOR_SPEED_DEFAULT);
             motors_.forceEnable();
+            // Arm D23 cliff-assist immediately if D23 already sees ground; if starting on a
+            // non-reflective dark mat (D23 HIGH while TCRT D28 sees floor), arm as soon as D23 sees ground.
+            irGroundSeenInAuto_ = (ir_ && ir_->enabled() && !ir_->isCliff());
             motors_.dumpDiag("robot_auto");
             st_ = NavState::DRIVE;
             motors_.forward();
 #if DEBUG_ENABLED
-            Serial.println(F("[NAV] mode AUTO -> DRIVE (prio: estop>cliff>US>cruise)"));
-            Serial.println(F("[NAV] if wheels dead: EXT_PWR 4xAA + PWR jumper OFF + common GND"));
+            Serial.print(F("[NAV] mode AUTO -> DRIVE irGroundArmed="));
+            Serial.println(irGroundSeenInAuto_ ? 1 : 0);
 #endif
             queueEvt_("{\"v\":1,\"cmd\":\"robot\",\"evt\":\"on\",\"on\":true,\"mode\":\"auto\"}");
         } else {
@@ -121,7 +113,7 @@ public:
             st_ = NavState::IDLE;
             touchManual_();
 #if DEBUG_ENABLED
-            Serial.println(F("[NAV] mode MANUAL -> cmds drive; cliff e-stops unless mtest"));
+            Serial.println(F("[NAV] mode MANUAL -> ready"));
 #endif
             queueEvt_("{\"v\":1,\"cmd\":\"robot\",\"evt\":\"manual\",\"on\":false,\"mode\":\"manual\"}");
         }
@@ -138,73 +130,69 @@ public:
         if (!action) return false;
         if (mode_ != RobotMode::MANUAL) setMode(RobotMode::MANUAL);
         touchManual_();
-        // MANUAL timed drive: full AFMotor PWM unless caller overrides speed.
-        if (speed > 0) motors_.setSpeed(speed);
-        else motors_.setSpeed(255);
+        motors_.setSpeed(speed > 0 ? speed : 255);
         Buzzer::reclaimServoPin();
-        // stop/scan/span: never gated by cliff (servo must always pulse SERVO_PIN).
+
         if (!strcmp(action, "stop")) {
             clearManualDriveIgnore_();
             motors_.stop();
             st_ = NavState::IDLE;
             manualUntil_ = 0;
+            pendingManualMs_ = 0;
+            lastManualAction_[0] = 0;
             queueManualEvt_("stop", true);
             return true;
         }
         if (!strcmp(action, "scan")) {
             motors_.stop();
+            manualUntil_ = 0;
+            pendingManualMs_ = 0;
             lookAroundScan_("user");
-            queueManualEvt_("scan", true);
             return true;
         }
         if (!strcmp(action, "span")) {
+            motors_.stop();
+            manualUntil_ = 0;
+            pendingManualMs_ = 0;
             forceIdlePan();
-            queueManualEvt_("span", true);
             return true;
         }
-        // Timed desk drive: ignore cliff for the burst so Telegram fwd works on desk (D23 HIGH).
-        // AUTO mode still HOLDs on cliff - only MANUAL_MOVE uses benchIgnoreCliff_.
-        uint16_t dur = ms;
+
+        uint16_t dur = ms ? ms : (uint16_t)MANUAL_MOVE_MS_DEF;
         if (!strcmp(action, "fwd") || !strcmp(action, "back") ||
             !strcmp(action, "left") || !strcmp(action, "right")) {
-            if (dur == 0) dur = (uint16_t)MANUAL_MOVE_MS_DEF;
             benchIgnoreCliff_ = true;
             motors_.ensureBegun();
             motors_.forceEnable();
-            // Full PWM immediately - soft ramp from ~25 fails on desk TT motors.
             if (!strcmp(action, "fwd")) motors_.kickForward();
             else if (!strcmp(action, "back")) motors_.kickBackward();
             else if (!strcmp(action, "left")) motors_.kickTurnLeft();
             else motors_.kickTurnRight();
+
             st_ = NavState::MANUAL_MOVE;
-            manualUntil_ = millis() + dur;
-            lastManualKick_ = millis();
+            manualKickMs_ = millis();
+            pendingManualMs_ = dur; // latched in loop() after any blocking MQTT ACK publish
+            manualUntil_ = 0;
+            lastManualKick_ = manualKickMs_;
             strncpy(lastManualAction_, action, sizeof(lastManualAction_) - 1);
             lastManualAction_[sizeof(lastManualAction_) - 1] = 0;
 #if DEBUG_ENABLED
             Serial.print(F("[NAV] MANUAL "));
             Serial.print(action);
-            Serial.print(F(" ms="));
+            Serial.print(F(" reqMs="));
             Serial.print(dur);
-            Serial.print(F(" cliffIgn=1 FULL kickPWM="));
+            Serial.print(F(" pwm="));
             Serial.print(motors_.curPwm());
-            Serial.print(F(" OCR1A="));
-#if defined(__AVR_ATmega1280__) || defined(__AVR_ATmega2560__)
-            Serial.print(OCR1A);
-            Serial.print(F(" OCR3C="));
-            Serial.print(OCR3C);
-#else
-            Serial.print(0);
-            Serial.print(F(" OCR3C="));
-            Serial.print(0);
-#endif
-            Serial.println(F(" ir/tcrt desk ok"));
+            Serial.print(F(" ocrL="));
+            Serial.print(motors_.leftOcr());
+            Serial.print(F(" ocrR="));
+            Serial.println(motors_.rightOcr());
 #endif
             queueManualEvt_(action, true);
             logMotor_(action);
             return true;
         }
-        queueManualEvt_(action ? action : "?", false);
+        queueManualEvt_(action, false);
         return false;
     }
 
@@ -218,42 +206,55 @@ public:
         evtPending_ = false;
         return true;
     }
-    // Desk bench: spin M1/M2 ignoring cliff. Leaves robot OFF / IDLE / STOP.
-    void motorBenchTest(uint16_t msEach = 700) {
-        Serial.println(F("[NAV] MOTOR BENCH start (SAME kick path as fwd; cliff ignored)"));
-        Serial.println(F("[NAV] wiring: EXT_PWR 4xAA, shield PWR jumper OFF, GND common, M1 left M2 right"));
+
+    void clearPendingEvt() { evtPending_ = false; }
+
+    void motorBenchTest(uint16_t msEach = 900) {
+        Serial.println(F("[NAV] MOTOR BENCH start (M1/M2 fwd -> back -> left -> right -> stop)"));
         setMode(RobotMode::OFF);
         benchIgnoreCliff_ = true;
         st_ = NavState::IDLE;
         motors_.stop();
         motors_.setSpeed(255);
         motors_.forceEnable();
-        Serial.println(F("[NAV] BENCH kickForward - watch OCR + wheels"));
+
+        Serial.println(F("[NAV] BENCH kickForward"));
         motors_.kickForward();
         logMotor_("bench_fwd");
         delay(msEach);
+
         Serial.println(F("[NAV] BENCH kickBackward"));
         motors_.kickBackward();
         logMotor_("bench_back");
         delay(msEach);
+
+        Serial.println(F("[NAV] BENCH kickTurnLeft"));
+        motors_.kickTurnLeft();
+        logMotor_("bench_left");
+        delay(msEach / 2);
+
+        Serial.println(F("[NAV] BENCH kickTurnRight"));
+        motors_.kickTurnRight();
+        logMotor_("bench_right");
+        delay(msEach / 2);
+
         motors_.stop();
+        motors_.setSpeed(MOTOR_SPEED_DEFAULT);
         logMotor_("bench_stop");
         benchIgnoreCliff_ = false;
         setMode(RobotMode::OFF);
-        st_ = NavState::IDLE;
-        Serial.println(F("[NAV] MOTOR BENCH done - if OCR>=220 & OE=0 but no spin: EXT_PWR/AA/jumper/M1-M2"));
+        Serial.println(F("[NAV] MOTOR BENCH done"));
     }
 
-    // Boot / health: brief kick, sample OCR, stop. Sets electrical pwm_ok (not EXT_PWR proof).
-    bool proveMotorsPwm(uint16_t ms = 350) {
-        Serial.println(F("[NAV] MOTOR PROVE kick - OCR must rise; wheels need EXT_PWR"));
+    bool proveMotorsPwm(uint16_t ms = 300) {
+        Serial.println(F("[NAV] MOTOR PROVE kick"));
         motors_.ensureBegun();
         motors_.setSpeed(MOTOR_SPEED_DEFAULT);
         motors_.forceEnable();
         benchIgnoreCliff_ = true;
         motors_.kickForward();
-        delay(40);  // let timers settle
-        bool ok = motors_.pwmRegistersOk(180);
+        delay(40);
+        bool ok = motors_.pwmRegistersOk(MOTOR_MIN_PROVE_PWM);
         logMotor_("prove_fwd");
         Serial.print(F("[NAV] MOTOR PROVE OE="));
         Serial.print(motors_.oePin());
@@ -263,27 +264,26 @@ public:
         motors_.stop();
         benchIgnoreCliff_ = false;
         logMotor_("prove_stop");
-        if (ok) Serial.println(F("[NAV] MOTOR PROVE pwm_ok (MCU/AFMotor). If wheels dead: EXT_PWR 4xAA + jumper OFF"));
-        else Serial.println(F("[NAV] MOTOR PROVE pwm_fail (OCR/OE) - software/timer path broken"));
         return ok;
     }
 
-    // Force one idle FOV pan now (robot off / no chassis). User-visible.
     void forceIdlePan() {
-        Serial.println(F("[NAV] FORCE idle pan - WATCH HORN on SER2/D10 now"));
-        Serial.println(F("[NAV] wiring: SERVO VCC=MB102 5V, GND=common, signal=SER2/D10 (user plug)"));
+        Serial.print(F("[NAV] FORCE servo pan on SERV_2 (D"));
+        Serial.print((int)SERVO_PIN);
+        Serial.println(F(")"));
         servoClaimPin(SERVO_PIN);
         lookAroundScan_("force");
         idleScanNext_ = millis() + SERVO_IDLE_SCAN_MS;
-        Serial.println(F("[NAV] FORCE idle pan done"));
-        Serial.println(F("[NAV] if horn STUCK: MB102/Arduino5V+GND+SER2/D10 (pulse_ok != motion)"));
+        Serial.println(F("[NAV] FORCE servo pan done"));
     }
 
     bool enabled() const { return mode_ == RobotMode::AUTO; }
     bool isActive() const { return mode_ != RobotMode::OFF; }
     NavState state() const { return st_; }
     uint16_t distCm() const { return distC_; }
-    // Logical look target degrees (0/90/180 labels), not continuous speed.
+    uint16_t leftCm() const { return distL_; }
+    uint16_t centerCm() const { return distC_; }
+    uint16_t rightCm() const { return distR_; }
     uint8_t servoCmd() const { return servoCmd_; }
     uint8_t servoAngle() const { return servoCmd_; }
     char stateChar() const { static const char m[] = "IDSLCRXBlrEHM"; return m[(uint8_t)st_ < 13 ? (uint8_t)st_ : 0]; }
@@ -291,30 +291,19 @@ public:
 
     void attachForNav() {
         servoClaimPin(SERVO_PIN);
-        pulseUs_ = SERVO_US_STOP;
         servoCmd_ = SERVO_ANGLE_CENTER;
-        idleScanNext_ = millis() + 2000UL;
-#if SERVO_CONTINUOUS
-#if SERVO_US_IDLE_SCAN
-        Serial.println(F("[SERVO360] nav=bitbang-only SERVO_2/D10 burst+STOP. Idle US pan L/C/R ON."));
-#else
-        Serial.println(F("[SERVO360] nav=bitbang-only SERVO_2/D10 burst+STOP. Idle US pan OFF (span|scan). FOV max 270."));
-#endif
-#else
-#if SERVO_US_IDLE_SCAN
-        Serial.println(F("[SERVO180] nav=bitbang-only SERVO_2/D10. AFMotor deferred. Idle US pan L/C/R ON."));
-#else
-        Serial.println(F("[SERVO180] nav=bitbang-only SERVO_2/D10. Idle US pan OFF (span|scan)."));
-#endif
-#endif
+        idleScanNext_ = millis() + SERVO_IDLE_SCAN_MS;
+        Serial.print(F("[SERVO] nav attached on SERV_2 (D"));
+        Serial.print((int)SERVO_PIN);
+        Serial.println(SERVO_CONTINUOUS ? F(") mode=CONTINUOUS") : F(") mode=180_POSITIONAL"));
     }
 
-    void maintainPulses() { servoTick_(); }
+    void maintainPulses() { servoReclaimTimer2(); }
 
     ChassisMotors& motors() { return motors_; }
 
     void loop() {
-        servoTick_();
+        servoReclaimTimer2();
         motors_.tickRamp();
 
         if (mode_ == RobotMode::OFF) {
@@ -326,8 +315,21 @@ public:
 
         uint32_t now = millis();
 
-        // MANUAL: no auto-nav; cliff e-stops unless benchIgnoreCliff_ (timed desk drive / mtest).
         if (mode_ == RobotMode::MANUAL) {
+            // Latch manual move deadline AFTER any blocking AT+CIPSEND ACK publish
+            // so ESP-01 TX latency never swallows the wheel drive window.
+            if (st_ == NavState::MANUAL_MOVE && pendingManualMs_ > 0) {
+                uint32_t elapsed = now - manualKickMs_;
+                if (elapsed + 350UL < pendingManualMs_) {
+                    manualUntil_ = manualKickMs_ + pendingManualMs_;
+                } else {
+                    // CIPSEND consumed most of a short burst: guarantee visible post-ACK roll
+                    manualUntil_ = now + max((uint16_t)400, (uint16_t)(pendingManualMs_ / 2));
+                }
+                pendingManualMs_ = 0;
+                touchManual_();
+            }
+
             if (now - lastManualCmd_ >= MANUAL_TIMEOUT_MS) {
 #if DEBUG_ENABLED
                 Serial.println(F("[NAV] MANUAL timeout -> OFF"));
@@ -335,7 +337,7 @@ public:
                 setMode(RobotMode::OFF);
                 return;
             }
-            // Timed move end first so cliffIgn stays for the whole burst.
+
             if (st_ == NavState::MANUAL_MOVE && manualUntil_ != 0 &&
                 (int32_t)(now - manualUntil_) >= 0) {
                 motors_.stop();
@@ -345,40 +347,39 @@ public:
                 lastManualAction_[0] = 0;
                 logMotor_("MANUAL timed stop");
             } else if (st_ == NavState::MANUAL_MOVE && benchIgnoreCliff_ && lastManualAction_[0]) {
-                if (now - lastManualKick_ >= 200UL) {
+                if (now - lastManualKick_ >= 250UL) {
                     lastManualKick_ = now;
-                    if (!strcmp(lastManualAction_, "fwd")) motors_.kickForward();
-                    else if (!strcmp(lastManualAction_, "back")) motors_.kickBackward();
-                    else if (!strcmp(lastManualAction_, "left")) motors_.kickTurnLeft();
-                    else if (!strcmp(lastManualAction_, "right")) motors_.kickTurnRight();
-                    if (!motors_.pwmRegistersOk(180)) logMotor_("MANUAL re-kick FAIL");
+                    motors_.rearmPwm();
                 }
             }
-            // Desk/open-air: after ignore clears, stay IDLE - do NOT CLIFF_HOLD
-            // or MQTT cliff evt (Telegram "Cliff hold" spam during MANUAL desk).
-            if (!benchIgnoreCliff_ && cliffHit()) {
-                if (st_ == NavState::MANUAL_MOVE) {
+
+            if (!benchIgnoreCliff_ && cliffHit_()) {
+                if (st_ != NavState::IDLE) {
                     motors_.stop();
                     st_ = NavState::IDLE;
                     manualUntil_ = 0;
                     clearManualDriveIgnore_();
                     logMotor_("MANUAL cliff e-stop");
-                } else if (st_ != NavState::IDLE) {
-                    motors_.stop();
-                    st_ = NavState::IDLE;
                 }
-                // no maybeCliffEvt_ in MANUAL
             }
             if (now - lastTick_ < NAV_TICK_MS) return;
             lastTick_ = now;
             return;
         }
 
-        // AUTO: prio emergency > cliff (D23|D28) > US obstacle > cruise
+        // AUTO mode: priority stack = emergency > debounced cliff > ultrasonic obstacle > cruise
         if (now - lastTick_ < NAV_TICK_MS) return;
         lastTick_ = now;
 
-        if (cliffHit()) {
+        // Arm D23 cliff-assist as soon as reflective ground is observed in AUTO mode.
+        if (!irGroundSeenInAuto_ && ir_ && ir_->enabled() && !ir_->isCliff()) {
+            irGroundSeenInAuto_ = true;
+#if DEBUG_ENABLED
+            Serial.println(F("[NAV] D23 ground seen -> D23 cliff-assist armed"));
+#endif
+        }
+
+        if (cliffHit_()) {
             const bool recovering =
                 (st_ == NavState::CLIFF_REVERSE) ||
                 (st_ == NavState::CLIFF_HOLD) ||
@@ -386,7 +387,7 @@ public:
                 (st_ == NavState::TURN_RIGHT) ||
                 (st_ == NavState::REVERSE);
             if (!recovering) {
-                bool tcrt = tcrtCliff_();
+                bool tcrt = (tcrtCliffCnt_ >= 3);
                 bool irC = irCliff_();
                 const bool cooled = (now - lastCliffAction_ >= CLIFF_RETRIGGER_MS);
                 if (cooled) {
@@ -395,7 +396,7 @@ public:
                     Serial.print(tcrt ? 1 : 0);
                     Serial.print(F(" ir="));
                     Serial.print(irC ? 1 : 0);
-                    Serial.println(F(" -> stop+reverse (prio over US)"));
+                    Serial.println(F(" -> stop+reverse"));
 #endif
                     motors_.stop();
                     motors_.backward();
@@ -515,7 +516,7 @@ public:
         case NavState::TURN_LEFT:
         case NavState::TURN_RIGHT:
             if ((int32_t)(now - stateUntil_) >= 0) {
-                if (cliffTurnPending_ && cliffHit()) {
+                if (cliffTurnPending_ && cliffHit_()) {
                     cliffTurnPending_ = false;
                     motors_.stop();
                     st_ = NavState::CLIFF_HOLD;
@@ -555,10 +556,8 @@ public:
         }
     }
 
-
 private:
-    void emitBlocking_(uint16_t highUs, uint32_t phaseMs, const char* label) {
-        servoClaimPin(SERVO_PIN);
+    void emitPhase_(uint16_t highUs, uint32_t phaseMs, const char* label) {
         Serial.print(F("[PULSE] BEGIN pin=D"));
         Serial.print((int)SERVO_PIN);
         Serial.print(F(" highUs="));
@@ -567,59 +566,63 @@ private:
         Serial.print(phaseMs);
         Serial.print(F(" label="));
         Serial.println(label);
-        uint32_t start = millis();
-        uint32_t frames = 0;
-        while ((uint32_t)(millis() - start) < phaseMs) {
-            servoPulseFrame(SERVO_PIN, highUs);
-            frames++;
-        }
-        pulseUs_ = highUs;
-        nextPulseUs_ = micros();
+        uint16_t frames = servoRunPhase(SERVO_PIN, highUs, phaseMs);
         Serial.print(F("[PULSE] END frames="));
         Serial.println(frames);
     }
 
 #if SERVO_CONTINUOUS
     void burstThenStop_(uint16_t driveUs, uint32_t burstMs, uint8_t targetDeg, const char* label) {
-        Serial.print(F("[SERVO] BURST targetDeg="));
-        Serial.print(targetDeg);
-        Serial.print(F(" driveUs="));
-        Serial.print(driveUs);
-        Serial.print(F(" burstMs="));
-        Serial.print(burstMs);
-        Serial.print(F(" ~"));
-        Serial.print((int)SERVO_BURST_DEG);
-        Serial.print(F("deg "));
-        Serial.println(label);
-        emitBlocking_(driveUs, burstMs, label);
-        Serial.print(F("[SERVO] STOP 1500 after targetDeg="));
-        Serial.println(targetDeg);
-        emitBlocking_(SERVO_US_STOP, SERVO_STOP_MS, "STOP_1500");
-        pulseUs_ = SERVO_US_STOP;
+        emitPhase_(driveUs, burstMs, label);
+        emitPhase_(SERVO_US_STOP, SERVO_STOP_MS, "STOP_1500");
         servoCmd_ = targetDeg;
     }
 
     void lookAroundScan_(const char* tag) {
-        Serial.print(F("[US_SCAN] "));
-        Serial.print(tag);
-        Serial.print(F(" burst pan continuous FOV~")); Serial.print((int)SERVO_LOOK_FOV_DEG); Serial.println(F(" (STOP after each)"));
-
-        burstThenStop_(SERVO_US_CCW, SERVO_BURST_MS_LEFT, SERVO_ANGLE_LEFT, "L_~135deg");
+        burstThenStop_(SERVO_US_CCW, SERVO_BURST_MS_LEFT, SERVO_ANGLE_LEFT, "scan_L");
+        delay(SERVO_SETTLE_MS);
         distL_ = pingCm();
-        Serial.print(F("[US_SCAN] leftCm=")); Serial.print(distL_);
-        Serial.print(F(" targetDeg=")); Serial.println(SERVO_ANGLE_LEFT);
 
-        burstThenStop_(SERVO_US_CW, SERVO_BURST_MS_LEFT + SERVO_BURST_MS_RIGHT, SERVO_ANGLE_RIGHT, "R_~270travel");
+        burstThenStop_(SERVO_US_CW, SERVO_BURST_MS_LEFT + SERVO_BURST_MS_RIGHT, SERVO_ANGLE_RIGHT, "scan_R");
+        delay(SERVO_SETTLE_MS);
         distR_ = pingCm();
-        Serial.print(F("[US_SCAN] rightCm=")); Serial.print(distR_);
-        Serial.print(F(" targetDeg=")); Serial.println(SERVO_ANGLE_RIGHT);
 
-        burstThenStop_(SERVO_US_CCW, SERVO_BURST_MS_RIGHT, SERVO_ANGLE_CENTER, "C_return_~135deg");
+        burstThenStop_(SERVO_US_CCW, SERVO_BURST_MS_RIGHT, SERVO_ANGLE_CENTER, "scan_C");
+        delay(SERVO_SETTLE_MS);
         distC_ = pingCm();
-        Serial.print(F("[US_SCAN] centerCm=")); Serial.print(distC_);
-        Serial.print(F(" targetDeg=")); Serial.println(SERVO_ANGLE_CENTER);
-        pulseUs_ = SERVO_US_STOP;
-        servoCmd_ = SERVO_ANGLE_CENTER;
+
+        finishScanLogAndEvt_(tag);
+    }
+#else
+    void moveAngleAndSettle_(uint8_t deg, const char* label) {
+        emitPhase_(servoAngleToUs(deg), SERVO_HOLD_MS, label);
+        servoCmd_ = deg;
+        if (SERVO_SETTLE_MS > 0) delay(SERVO_SETTLE_MS);
+    }
+
+    void lookAroundScan_(const char* tag) {
+        moveAngleAndSettle_(SERVO_ANGLE_LEFT, "scan_L");
+        distL_ = pingCm();
+
+        moveAngleAndSettle_(SERVO_ANGLE_RIGHT, "scan_R");
+        distR_ = pingCm();
+
+        moveAngleAndSettle_(SERVO_ANGLE_CENTER, "scan_C");
+        distC_ = pingCm();
+
+        finishScanLogAndEvt_(tag);
+    }
+#endif
+
+    void finishScanLogAndEvt_(const char* tag) {
+        Serial.print(F("[US_SCAN] tag="));
+        Serial.print(tag ? tag : "?");
+        Serial.print(F(" leftCm="));
+        Serial.print(distL_);
+        Serial.print(F(" centerCm="));
+        Serial.print(distC_);
+        Serial.print(F(" rightCm="));
+        Serial.println(distR_);
         if (tag && strcmp(tag, "idle") != 0) {
             char b[96];
             snprintf_P(b, sizeof(b),
@@ -628,92 +631,22 @@ private:
             queueEvt_(b);
         }
     }
-#else
-    void holdAnglePing_(uint8_t deg, const char* label) {
-        uint16_t us = servoAngleToUs(deg);
-        emitBlocking_(us, SERVO_HOLD_MS, label);
-        servoCmd_ = deg;
-        pulseUs_ = us;
-    }
-
-    void lookAroundScan_(const char* tag) {
-        (void)tag;
-        holdAnglePing_(SERVO_ANGLE_LEFT, "scan_L");
-        distL_ = pingCm();
-        Serial.print(F("[US_SCAN] leftCm=")); Serial.print(distL_);
-        Serial.print(F(" angle=")); Serial.println(SERVO_ANGLE_LEFT);
-
-        holdAnglePing_(SERVO_ANGLE_RIGHT, "scan_R");
-        distR_ = pingCm();
-        Serial.print(F("[US_SCAN] rightCm=")); Serial.print(distR_);
-        Serial.print(F(" angle=")); Serial.println(SERVO_ANGLE_RIGHT);
-
-        holdAnglePing_(SERVO_ANGLE_CENTER, "scan_C");
-        distC_ = pingCm();
-        Serial.print(F("[US_SCAN] centerCm=")); Serial.print(distC_);
-        Serial.print(F(" angle=")); Serial.println(SERVO_ANGLE_CENTER);
-    }
-#endif
-
-    void servoTick_() {
-        servoReclaimTimer2();
-        uint32_t now = micros();
-        if ((int32_t)(now - nextPulseUs_) < 0) return;
-        nextPulseUs_ = now + SERVO_FRAME_US;
-        uint16_t us = pulseUs_;
-#if SERVO_CONTINUOUS
-        us = SERVO_US_STOP;
-        pulseUs_ = SERVO_US_STOP;
-#else
-        if (us < SERVO_US_MIN) us = SERVO_US_MIN;
-        if (us > SERVO_US_MAX) us = SERVO_US_MAX;
-#endif
-        digitalWrite(SERVO_PIN, HIGH);
-        delayMicroseconds(us);
-        digitalWrite(SERVO_PIN, LOW);
-    }
 
 #if SERVO_US_IDLE_SCAN
     void idleUsScanTick_() {
         uint32_t now = millis();
         if ((int32_t)(now - idleScanNext_) < 0) return;
-#if SERVO_CONTINUOUS
-        Serial.println(F("[US_SCAN] idle pan SERVO_2/D10 continuous burst+STOP (no chassis)"));
-#else
-        Serial.println(F("[US_SCAN] idle pan SERVO_2/D10 180 positional (no chassis)"));
-#endif
         lookAroundScan_("idle");
         idleScanNext_ = millis() + SERVO_IDLE_SCAN_MS;
-        Serial.print(F("[US_SCAN] idle pan done; next in "));
-        Serial.print((unsigned long)SERVO_IDLE_SCAN_MS);
-#if SERVO_CONTINUOUS
-        Serial.println(F(" ms -- user: confirm horn pans ~270deg FOV (~135 L/R) then STOPs"));
-#else
-        Serial.println(F(" ms -- user: confirm horn pans L/C/R (not endless spin)"));
-#endif
     }
 #endif
 
     void servoCenter() {
-        pulseUs_ = SERVO_US_STOP;
+        servoClaimPin(SERVO_PIN);
         servoCmd_ = SERVO_ANGLE_CENTER;
     }
-    void servoStop() { servoCenter(); }
-    void servoGoto(uint8_t deg) {
-#if SERVO_CONTINUOUS
-        (void)deg;
-        pulseUs_ = SERVO_US_STOP;
-        servoCmd_ = deg;
-#else
-        if (deg > 180) deg = 180;
-        pulseUs_ = servoAngleToUs(deg);
-        servoCmd_ = deg;
-#endif
-    }
 
-    // TCRT D28 + HW-201 D23 (under chassis). Priority over US when true.
-    // D23: LOW=ground present; cliff when no ground (see IR.h). Not a front bumper.
-    bool tcrtCliff_() const {
+    bool tcrtRawCliff_() const {
         int v = digitalRead(CLIFF_PIN);
 #if CLIFF_ACTIVE_LOW
         return v == LOW;
@@ -721,15 +654,25 @@ private:
         return v == HIGH;
 #endif
     }
+
     bool irCliff_() const {
         if (!ir_ || !ir_->enabled()) return false;
-        // Prefer undebounced raw for fast stop; matches IR_OBS_ACTIVE_LOW polarity.
-        return ir_->rawCliff();
+        if (mode_ == RobotMode::AUTO && !irGroundSeenInAuto_) return false;
+        return ir_->isCliff();
     }
-    bool cliffHit() const {
-        return tcrtCliff_() || irCliff_();
+
+    // 3-sample debounce on TCRT5000 (D28) + debounced IrProx (D23)
+    bool cliffHit_() {
+        if (tcrtRawCliff_()) {
+            if (tcrtCliffCnt_ < 3) tcrtCliffCnt_++;
+        } else {
+            tcrtCliffCnt_ = 0;
+        }
+        return (tcrtCliffCnt_ >= 3) || irCliff_();
     }
+
     void touchManual_() { lastManualCmd_ = millis(); }
+
     void clearManualDriveIgnore_() {
         if (benchIgnoreCliff_) {
             benchIgnoreCliff_ = false;
@@ -738,15 +681,16 @@ private:
 #endif
         }
     }
+
     void queueManualEvt_(const char* action, bool ok = true) {
-        char b[112];
+        char b[96];
         snprintf_P(b, sizeof(b),
                    PSTR("{\"v\":1,\"cmd\":\"robot\",\"evt\":\"manual\",\"action\":\"%s\",\"ok\":%s,\"mode\":\"manual\"}"),
                    action, ok ? "true" : "false");
         queueEvt_(b);
     }
+
     void maybeCliffEvt_() {
-        // MANUAL desk drive must not Telegram "Cliff hold" (AUTO only).
         if (mode_ == RobotMode::MANUAL) return;
         uint32_t now = millis();
         if (now - lastCliffEvt_ < CLIFF_MQTT_MIN_MS) return;
@@ -754,7 +698,7 @@ private:
         char b[80];
         snprintf_P(b, sizeof(b),
                    PSTR("{\"v\":1,\"cmd\":\"robot\",\"evt\":\"cliff\",\"tcrt\":%u,\"ir\":%u}"),
-                   tcrtCliff_() ? 1u : 0u, irCliff_() ? 1u : 0u);
+                   (tcrtCliffCnt_ >= 3) ? 1u : 0u, irCliff_() ? 1u : 0u);
         queueEvt_(b);
     }
 
@@ -763,6 +707,7 @@ private:
         evtBuf_[sizeof(evtBuf_) - 1] = 0;
         evtPending_ = true;
     }
+
     void logMotor_(const char* why) {
 #if DEBUG_ENABLED
         Serial.print(F("[NAV] motors "));
@@ -775,27 +720,15 @@ private:
         Serial.print(motors_.curPwm());
         Serial.print(F("/"));
         Serial.print(motors_.targetPwm());
-#if defined(__AVR_ATmega1280__) || defined(__AVR_ATmega2560__)
-        Serial.print(F(" OCR1A="));
-        Serial.print(OCR1A);
-        Serial.print(F(" OCR3C="));
-        Serial.print(OCR3C);
-#endif
-        Serial.println();
+        Serial.print(F(" ocrL="));
+        Serial.print(motors_.leftOcr());
+        Serial.print(F(" ocrR="));
+        Serial.println(motors_.rightOcr());
 #endif
     }
 
     uint16_t pingCm() {
-        digitalWrite(US_TRIG_PIN, LOW);
-        delayMicroseconds(2);
-        digitalWrite(US_TRIG_PIN, HIGH);
-        delayMicroseconds(10);
-        digitalWrite(US_TRIG_PIN, LOW);
-        unsigned long us = pulseIn(US_ECHO_PIN, HIGH, 30000UL);
-        if (us == 0) return 0;
-        uint16_t cm = (uint16_t)(us / 58UL);
-        if (cm > US_MAX_CM) cm = US_MAX_CM;
-        return cm;
+        return ultrasonicPingCm(1);
     }
 
     void sayObstacle() {
@@ -805,6 +738,7 @@ private:
         lastPhrase_ = now;
         voice_->obstacle();
     }
+
     void sayHappy() {
         if (!voice_) return;
         uint32_t now = millis();
@@ -820,15 +754,17 @@ private:
     RobotMode     mode_;
     bool          enabled_;
     bool          benchIgnoreCliff_ = false;
+    bool          irGroundSeenInAuto_ = false;
+    uint8_t       tcrtCliffCnt_ = 0;
     uint16_t      distC_, distL_, distR_;
     uint32_t      stateUntil_, lastTick_, lastPhrase_;
+    uint32_t      manualKickMs_ = 0;
+    uint16_t      pendingManualMs_ = 0;
     uint32_t      manualUntil_ = 0;
     uint32_t      lastManualCmd_ = 0;
     uint32_t      lastManualKick_ = 0;
     char          lastManualAction_[8] = {0};
     uint8_t       servoCmd_;
-    uint16_t      pulseUs_;
-    uint32_t      nextPulseUs_;
     uint32_t      idleScanNext_;
     uint32_t      lastCliffEvt_ = 0;
     uint32_t      lastCliffAction_ = 0;

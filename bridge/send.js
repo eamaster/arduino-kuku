@@ -115,6 +115,10 @@ if (sub === 'emotion') {
     payload = { v: CMD_VERSION, id: reqId, cmd: 'robot', mode: 'manual' };
   } else if (act === 'status') {
     payload = { v: CMD_VERSION, id: reqId, cmd: 'robot' };
+  } else if (act === 'speed' && args[2] != null) {
+    const sp = parseInt(args[2], 10);
+    if (Number.isNaN(sp)) printUsage(1);
+    payload = { v: CMD_VERSION, id: reqId, cmd: 'robot', speed: Math.max(0, Math.min(255, sp)) };
   } else if (ROBOT_ACTIONS.includes(act)) {
     payload = { v: CMD_VERSION, id: reqId, cmd: 'robot', mode: 'manual', action: act };
     if (speed != null && !Number.isNaN(speed)) payload.speed = Math.max(0, Math.min(255, speed));

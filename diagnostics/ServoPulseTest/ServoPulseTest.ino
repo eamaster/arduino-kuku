@@ -4,10 +4,10 @@
 // built-in matching Timer2 reclaim + 50 Hz GPIO bit-bang frame defaults.
 //
 // Wiring (motors OFF / unused):
-//   MG90S signal -> Mega D10 (shield SERVO_2 = SERVO_PIN, tested FIRST),
-//                   then D9 (shield SERVO_1) as alternate check.
-//   MG90S VCC    -> MB102 5V (preferred) or strong 5V rail
-//   MG90S GND    -> common GND with Mega
+//   Servo signal -> Mega D9  (shield SERV_2 = SERVO_PIN, tested FIRST),
+//                   then D10 (shield SER1) as alternate check.
+//   Servo VCC    -> Shield 5V / MB102 5V
+//   Servo GND    -> common GND with Mega
 // =====================================================================
 
 #include <Arduino.h>
@@ -19,7 +19,7 @@
 #define PC_BAUD 115200
 #endif
 #ifndef SERVO_PIN
-#define SERVO_PIN 10
+#define SERVO_PIN 9
 #endif
 #ifndef SERVO_US_CW
 #define SERVO_US_CW 1000
@@ -53,8 +53,8 @@ inline void servoPulseFrame(uint8_t pin, uint16_t highUs) {
 }
 #endif
 
-static const uint8_t PIN_PRIMARY = SERVO_PIN;                  // D10 (SERVO_2)
-static const uint8_t PIN_ALT     = (SERVO_PIN == 10) ? 9 : 10; // D9  (SERVO_1)
+static const uint8_t PIN_PRIMARY = SERVO_PIN;                  // D9  (SERV_2)
+static const uint8_t PIN_ALT     = (SERVO_PIN == 10) ? 9 : 10; // D10 (SER1)
 static const uint32_t PHASE_MS   = 5000UL;
 
 static void runPhase(uint8_t pin, uint16_t highUs, uint32_t phaseMs, const char* label) {

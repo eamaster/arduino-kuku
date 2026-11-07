@@ -4,12 +4,12 @@
 // Edit values here. Do NOT put credentials here.
 //
 // Authoritative pin map (robot wiring):
-//   L293D Motor Shield stacked on Mega -- uses D3,D4,D5,D6,D7,D8,D11,D12.
-//   Two TT DC motors on M1 / M2 via AFMotor. Power from EXT_PWR only;
-//   REMOVE the shield PWR jumper so motor supply is not back-fed from USB.
-//   US pan servo: SERVO_2/D10; VCC = MB102 5V (preferred) or strong 5V rail
-//   (NOT EXT_PWR) with common GND. SERVO_CONTINUOUS=1 uses ~270 deg FOV
-//   bursts + STOP 1500 us (MG90S 360 continuous).
+//   L293D Motor Shield v1 stacked on Mega -- uses D3,D4,D5,D6,D7,D8,D11,D12.
+//   Two TT DC motors on M1 (left, D11/OC1A) & M2 (right, D3/OC3C) via AFMotor (~1 kHz PWM).
+//   Power motors from EXT_PWR (4xAA) or shield supply; common GND with Mega.
+//   Shield servo headers (note inverted PCB silkscreen vs AVR pins):
+//     SER1   (SERVO_1) -> Mega D10 (PB4 / Timer2 OC2A)
+//     SERV_2 (SERVO_2) -> Mega D9  (PH6 / Timer2 OC2B) -- US pan 180 deg servo
 //   HY-SRF05: Trig D24, Echo D26; OUT unused.
 //   TCRT5000 cliff (digital D0): -> D28.
 //   IR ground/cliff HW-201 OUT: -> D23 (faces DOWN; LOW=ground, HIGH=cliff; not front bumper).
@@ -60,54 +60,59 @@
 #define IR_OBS_ACTIVE_LOW    1       // 1: digital LOW means ground seen (reflection)
 
 // --- Robot chassis / navigation --------------------------------------
-#define ROBOT_ENABLED       1
-#define ROBOT_AUTOSTART     0       // 0=boot IDLE (USB desk); 1=drive immediately
-#define MOTOR_SPEED_DEFAULT 220     // 0..255 AFMotor PWM
-#define MOTOR_SPEED_TURN    160
-#define MOTOR_RAMP_MS       150     // soft accel/decel window (~100-200ms)
-#define MOTOR_RAMP_STEP     25      // PWM steps per ramp tick
-#define MANUAL_TIMEOUT_MS   30000UL // manual mode auto-off if idle
-#define MANUAL_MOVE_MS_DEF  2500UL  // timed manual burst 2.5s @ full PWM; cliffIgn whole burst
-#define OBS_MQTT_MIN_MS     60000UL // obstacle MQTT evt at most 1/min
-#define SERVO_PIN           10      // shield SERVO_2 (Mega D10 = PB4 / OC2A)
-// Servo power: VCC from MB102 5V, GND common with Mega, signal on D10 (shield SERVO_2).
-// Weak/no motion when servo draws only USB 5V; prefer MB102 5V for servo VCC.
-// Timer note (Mega 1280): servo is GPIO bit-bang on D10 (PB4/OC2A; NO Servo.h/Timer5).
-// AFMotor uses Timer1 (M1/D11) & Timer3 (M2/D3), deferred until robot drive.
+#define ROBOT_ENABLED          1
+#define ROBOT_AUTOSTART        0       // 0=boot IDLE (USB desk); 1=drive immediately
+// L293D shield DC motor channel assignment (1..4) and lead polarity (1 or -1)
+#define MOTOR_LEFT_CH          1       // Shield M1 = Mega D11 (PB5 / Timer1 OC1A)
+#define MOTOR_RIGHT_CH         2       // Shield M2 = Mega D3  (PE5 / Timer3 OC3C)
+#define MOTOR_LEFT_POLARITY    1       // set -1 if left wheel spins backward on fwd
+#define MOTOR_RIGHT_POLARITY   1       // set -1 if right wheel spins backward on fwd
+#define MOTOR_SPEED_DEFAULT  240       // 0..255 (~1 kHz Fast PWM)
+#define MOTOR_SPEED_TURN     200       // differential turn floor (>=200 overcomes L293D drop)
+#define MOTOR_MIN_PROVE_PWM  180       // minimum OCR value expected during self-test prove
+#define MOTOR_RAMP_MS        150       // soft accel/decel window (~100-200ms)
+#define MOTOR_RAMP_STEP       25       // PWM steps per ramp tick
+#define MANUAL_TIMEOUT_MS    30000UL   // manual mode auto-off if idle
+#define MANUAL_MOVE_MS_DEF   1800UL    // default timed manual burst (post-ACK compensated)
+#define OBS_MQTT_MIN_MS      60000UL   // obstacle MQTT evt at most 1/min
+
+// L293D Motor Shield v1 servo headers:
+//   SER1   (SERVO_1) -> Mega D10 (PB4 / Timer2 OC2A)
+//   SERV_2 (SERVO_2) -> Mega D9  (PH6 / Timer2 OC2B)
+#define SHIELD_SERVO_1_PIN    10
+#define SHIELD_SERVO_2_PIN     9
+#define SERVO_PIN             SHIELD_SERVO_2_PIN
+
+// Servo mode: 0 = standard 180 deg positional servo (SG90 / MG90S 180) on SERV_2 (D9);
+//             1 = 360 deg continuous-rotation servo (timed burst + 1500 us STOP).
+// GPIO bit-bang at 50 Hz via ServoPulse.h (no Servo.h/Timer5 ISR jitter on Serial2).
 // tone()/buzzer uses Timer2 -- ServoPulse.h reclaims COM2A & COM2B after every tone().
-//
-// *** SERVO MODE: continuous MG90S on SER2/D10 - degree BURSTS then STOP (FOV max 270, NEVER full 360 rev) ***
-// Holding 1000/2000us for seconds = many revolutions. Never hold non-neutral for long.
-// Look-around = timed bursts totaling ~SERVO_LOOK_FOV_DEG (270) -> STOP 1500us -> ping.
-// Pattern: center -> L (~135) -> across to R (~270 travel) -> return C (~135).
-// Calibrate SERVO_BURST_MS_* so one side nudge ~= SERVO_BURST_DEG (135); keep 1000/2000.
-// For true position-hold, set SERVO_CONTINUOUS 0 / SERVO_180 1 and swap to 180 deg servo.
-#define SERVO_CONTINUOUS         1
-#define SERVO_180                0   // set 1 when swapping to true 180 positional horn
-#define SERVO_US_MIN          1000   // continuous: full speed one way (CW)
-#define SERVO_US_MID          1500   // STOP / neutral (always end here)
-#define SERVO_US_MAX          2000   // continuous: full speed other way (CCW)
-#define SERVO_US_CW           1000   // full-speed CW (proven visible; 1250 was marginal/dead)
-#define SERVO_US_CCW          2000   // full-speed CCW (proven visible; 1750 was marginal/dead)
+#define SERVO_CONTINUOUS         0
+#define SERVO_180                (!SERVO_CONTINUOUS)
+#define SERVO_US_MIN          1000     // nominal 0 deg (or full CW in continuous mode)
+#define SERVO_US_MID          1500     // 90 deg center (or STOP in continuous mode)
+#define SERVO_US_MAX          2000     // nominal 180 deg (or full CCW in continuous mode)
+#define SERVO_US_CW           SERVO_US_MIN
+#define SERVO_US_CCW          SERVO_US_MAX
 #define SERVO_US_STOP         SERVO_US_MID
-// Logical look targets (degrees from center map for LCD/Serial labels)
-#define SERVO_ANGLE_LEFT         0   // logical L label (~135 deg left of forward)
-#define SERVO_ANGLE_CENTER      90
-#define SERVO_ANGLE_RIGHT      180   // logical R label (~135 deg right of forward)
-#define SERVO_FOV_MAX_DEG      270   // HARD CAP: never command a full 360 rev; L..R within 270
-#define SERVO_LOOK_FOV_DEG     270   // default US analyze-around total FOV (L..R); <= SERVO_FOV_MAX_DEG
-#define SERVO_BURST_DEG        135   // each L/R nudge from center (~half of FOV)
-#define SERVO_MS_PER_DEG      (900.0f / 90.0f)  // observed ~90deg@900ms (~10 ms/deg)
-#define SERVO_BURST_MS_LEFT   2200UL // ~135deg+ margin @ 1000/2000 (visible when MB102 5V present)
-#define SERVO_BURST_MS_RIGHT  2200UL // L->R travel = 4400ms ~270deg+
-#define SERVO_STOP_MS          600UL // hard STOP settle before reverse
-#define SERVO_HOLD_MS         SERVO_STOP_MS  // continuous: never long-hold drive pulses
-#define SERVO_SETTLE_MS        200UL
-// When ROBOT_AUTOSTART=0 / robot off: optional periodic US-on-servo L/C/R pan (no chassis).
-#define SERVO_US_IDLE_SCAN       0       // 0=no unsolicited idle pan (desk quiet)
-#define SERVO_BOOT_FORCE_PAN     0       // 0=skip boot FOV forceIdlePan
-#define SERVO_BOOT_FOV_PAN       0       // 0=boot selftest STOP-only (no 1000/2000 spin)
-#define SERVO_IDLE_SCAN_MS       10000UL // period between idle pan cycles
+// Look-around angles for 180 deg horn with HY-SRF05 cable (~130 deg total sweep, avoids hard stops)
+#define SERVO_ANGLE_LEFT       155     // ~65 deg left of center (~1861 us)
+#define SERVO_ANGLE_CENTER      90     // forward center (1500 us)
+#define SERVO_ANGLE_RIGHT       25     // ~65 deg right of center (~1139 us)
+#define SERVO_HOLD_MS          480UL   // 50 Hz pulse train duration to reach angle, then LOW
+#define SERVO_SETTLE_MS         60UL   // post-move settle before ultrasonic ping
+// Continuous-mode fallback constants (active only when SERVO_CONTINUOUS == 1)
+#define SERVO_FOV_MAX_DEG      270
+#define SERVO_LOOK_FOV_DEG     150
+#define SERVO_BURST_DEG         75
+#define SERVO_BURST_MS_LEFT    500UL
+#define SERVO_BURST_MS_RIGHT   500UL
+#define SERVO_STOP_MS          300UL
+// Optional periodic idle scan / boot full sweep (0 = quiet center-only on boot)
+#define SERVO_US_IDLE_SCAN       0
+#define SERVO_BOOT_FORCE_PAN     0
+#define SERVO_BOOT_FOV_PAN       0
+#define SERVO_IDLE_SCAN_MS       10000UL
 #define US_TRIG_PIN         24
 #define US_ECHO_PIN         26
 #define US_MAX_CM           200
@@ -201,7 +206,7 @@
 #define SCAN_LCD_MS       1000UL   // bar graph refresh / decay interval
 
 // --- Health monitoring -----------------------------------------------
-#define KUKU_FW_VERSION     "1.8.42c-ser2-quiet"
+#define KUKU_FW_VERSION     "1.9.0"
 #define HEALTH_ENABLED      1
 #define HEARTBEAT_MS        300000UL  // 5 min
 #define NRF_PROBE_MS        30000UL

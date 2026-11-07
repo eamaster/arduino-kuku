@@ -1,13 +1,18 @@
 // =====================================================================
 // ServoPulse.h  --  Unified GPIO bit-bang servo pulse & Timer2 helper
 //
+// L293D Motor Shield v1 servo header routing on Arduino Mega:
+//   - SERV_2 (SERVO_2) -> Mega D9  (PH6 / Timer2 OC2B)  [active ultrasonic pan]
+//   - SER1   (SERVO_1) -> Mega D10 (PB4 / Timer2 OC2A)
+//
 // Why no Servo.h?
 //   - Avoids hardware Timer5 / AFMotor Timer1/Timer3 ISR jitter with Serial2
 //     115200 baud ESP-AT traffic.
 //   - tone() on BUZZER_PIN (D22) uses Timer2, whose hardware compare outputs
-//     live on D10 (PB4 / OC2A / shield SERVO_2) and D9 (PH6 / OC2B / SERVO_1).
-//   - Clearing COM2A1:0 and COM2B1:0 in TCCR2A guarantees D10 and D9 remain
-//     pure GPIO pins driven deterministically at 50 Hz (20,000 us frames).
+//     live on D10 (OC2A) and D9 (OC2B).
+//   - Clearing COM2A1:0 and COM2B1:0 in TCCR2A guarantees D9 and D10 remain
+//     pure GPIO pins driven deterministically at 50 Hz (20,000 us frames),
+//     and driving the pin LOW once settled prevents idle servo buzz/current.
 // =====================================================================
 #pragma once
 
@@ -39,6 +44,16 @@ inline void servoClaimPin(uint8_t pin = SERVO_PIN) {
     digitalWrite(pin, LOW);
 }
 
+// Read digital pin state directly from AVR PINx without calling digitalRead()
+// (avoids wiring_digital.c turnOffPWM side effects on timer-capable pins).
+inline uint8_t servoReadPinFast(uint8_t pin = SERVO_PIN) {
+#if defined(__AVR_ATmega1280__) || defined(__AVR_ATmega2560__)
+    if (pin == 9)  return (PINH & _BV(6)) ? 1 : 0;
+    if (pin == 10) return (PINB & _BV(4)) ? 1 : 0;
+#endif
+    return digitalRead(pin) ? 1 : 0;
+}
+
 // Map 0..180 degrees to SERVO_US_MIN..SERVO_US_MAX (for positional 180 servos).
 inline uint16_t servoAngleToUs(uint8_t deg) {
     if (deg > 180) deg = 180;
@@ -62,3 +77,32 @@ inline void servoPulseFrame(uint8_t pin, uint16_t highUs) {
     (void)servoPulseFrameMeas(pin, highUs);
 }
 
+// Emit a clean 50 Hz pulse train for `durationMs`, then pull `pin` LOW so the
+// servo draws zero idle holding current. Returns emitted frame count.
+inline uint16_t servoRunPhase(uint8_t pin, uint16_t highUs, uint32_t durationMs,
+                              uint16_t* avgMeasUsOut = nullptr) {
+    servoClaimPin(pin);
+    uint32_t start = millis();
+    uint32_t measSum = 0;
+    uint8_t measN = 0;
+    uint16_t frames = 0;
+    while ((uint32_t)(millis() - start) < durationMs) {
+        uint16_t m = servoPulseFrameMeas(pin, highUs);
+        if (measN < 8) {
+            measSum += m;
+            measN++;
+        }
+        frames++;
+    }
+    digitalWrite(pin, LOW);
+    if (avgMeasUsOut) {
+        *avgMeasUsOut = measN ? (uint16_t)(measSum / measN) : 0;
+    }
+    return frames;
+}
+
+// Move a 180-degree positional servo to `deg` and detach LOW after `holdMs`.
+inline uint16_t servoMoveAngle(uint8_t pin, uint8_t deg, uint32_t holdMs = SERVO_HOLD_MS,
+                               uint16_t* avgMeasUsOut = nullptr) {
+    return servoRunPhase(pin, servoAngleToUs(deg), holdMs, avgMeasUsOut);
+}

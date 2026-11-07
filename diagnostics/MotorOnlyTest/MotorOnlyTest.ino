@@ -14,19 +14,21 @@ AF_DCMotor m3(3);
 AF_DCMotor m4(4);
 
 static void rearmPWM() {
-  TCCR1A |= _BV(COM1A1) | _BV(WGM10);
-  TCCR1B = (TCCR1B & 0xF8) | _BV(CS11) | _BV(WGM12);
-  TCCR3A |= _BV(COM3C1) | _BV(WGM30);
-  TCCR3B = (TCCR3B & 0xF8) | _BV(CS31) | _BV(WGM32);
-  // M3 Mega = D6 OC4A, M4 = D5 OC3A -- AFMotor inits these in ctor
+  TCCR1A = _BV(COM1A1) | _BV(WGM10);
+  TCCR1B = _BV(WGM12) | _BV(CS11) | _BV(CS10); // ~976 Hz Fast PWM
+  TCCR3A = _BV(COM3C1) | _BV(COM3A1) | _BV(WGM30);
+  TCCR3B = _BV(WGM32) | _BV(CS31) | _BV(CS30); // ~976 Hz Fast PWM
+  TCCR4A = _BV(COM4A1) | _BV(WGM40);
+  TCCR4B = _BV(WGM42) | _BV(CS41) | _BV(CS40); // ~976 Hz Fast PWM
   DDRB |= _BV(5); // D11 M1
-  DDRE |= _BV(5); // D3  M2
+  DDRE |= _BV(5) | _BV(3); // D3 M2, D5 M4
+  DDRH |= _BV(3); // D6 M3
 }
 
 static void dump(const char* tag) {
   Serial.print(F("[M] "));
   Serial.print(tag);
-  Serial.print(F(" OE=")); Serial.print(digitalRead(MOTORENABLE) ? 1 : 0);
+  Serial.print(F(" OE=")); Serial.print((PINH & _BV(4)) ? 1 : 0);
   Serial.print(F(" TCCR1A=0x")); Serial.print(TCCR1A, HEX);
   Serial.print(F(" TCCR3A=0x")); Serial.print(TCCR3A, HEX);
   Serial.print(F(" OCR1A=")); Serial.print(OCR1A);

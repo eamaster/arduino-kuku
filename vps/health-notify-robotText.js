@@ -3,7 +3,7 @@
 // rate-limited Telegram notifications (or returns null for silent/CLI-only events).
 
 function robotText(j) {
-  if (!j || j.cmd !== 'robot') return null;
+  if (!j || j.cmd !== 'robot' || j.status) return null;
   if (j.evt === 'boot') {
     const servoStr = String(j.servo || '');
     const motorsOk = !j.motors || j.motors === 'pwm_ok' || j.motors === 'ok';
@@ -22,6 +22,7 @@ function robotText(j) {
   }
   if (j.evt === 'manual' || j.mode === 'manual') {
     const a = j.action || 'ready';
+    if (a === 'scan' || a === 'span') return null;
     if (a === 'ready' || !j.action) return '🕹️ Manual: ready';
     return `🕹️ Manual: ${a}`;
   }
@@ -36,4 +37,3 @@ function robotText(j) {
 }
 
 module.exports = { robotText };
-

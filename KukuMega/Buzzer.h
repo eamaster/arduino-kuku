@@ -1,7 +1,7 @@
 // =====================================================================
 // Buzzer.h  -  Kuku Mega: passive buzzer on BUZZER_PIN via tone().
 // Non-blocking millis()-based note sequencer for short chimes.
-// Mega D10 == OC2A (SERVO_2) and D9 == OC2B (SERVO_1) on Timer2.
+// Mega D9 == OC2B (shield SERV_2) and D10 == OC2A (shield SER1) on Timer2.
 // tone() owns Timer2; ALWAYS reclaim COM2A/COM2B after every tone/noTone
 // so bit-bang servo pulses on SERVO_PIN remain pure GPIO.
 // =====================================================================

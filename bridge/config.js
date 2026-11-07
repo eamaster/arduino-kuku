@@ -43,11 +43,16 @@ const VALID_EMOTIONS = Object.freeze([
 
 const EMOTION_ALIASES = Object.freeze({
   joy: 'happy',
+  love: 'happy',
   anger: 'angry',
   surprise: 'surprised',
   sleep: 'sleeping',
   idle: 'neutral',
+  listen: 'neutral',
   wonder: 'thinking',
+  wondering: 'thinking',
+  think: 'thinking',
+  confused: 'thinking',
   error: 'offline',
 });
 

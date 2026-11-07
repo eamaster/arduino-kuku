@@ -1,5 +1,5 @@
 // =====================================================================
-// KukuMega.ino  --  Kuku Wi-Fi Emotion Display + Robot (1.8.42c-ser2-quiet)
+// KukuMega.ino  --  Kuku Wi-Fi Emotion Display + Robot Chassis
 // Board: Arduino Mega or Mega 2560, Processor: ATmega1280
 //
 // Required Libraries (install via Arduino Library Manager):
@@ -11,7 +11,7 @@
 //   * RF24                                  (when SCANNER_ENABLED = 1)
 //   * DFRobotDFPlayerMini                   (when VOICE_ENABLED   = 1)
 // Note: NO WiFiEspAT and NO Servo.h needed -- ESP-01 uses zero-heap raw AT
-//       in WiFiMqttManager.h, and D10/SERVO_2 uses ServoPulse.h bit-bang.
+//       in WiFiMqttManager.h, and shield SERV_2 (D9) uses ServoPulse.h bit-bang.
 //
 // WIRING SUMMARY
 // ---------------------------------------------------------------------
@@ -33,9 +33,9 @@
 //   LCD BL   <- MB102 3.3V via 330 ohm (optional)
 //
 // Robot chassis (see config.h ROBOT_* / pin map):
-//   L293D shield stacked; motors M1/M2; EXT_PWR; PWR jumper REMOVED
-//   US burst-pan SERVO_2/D10 signal (continuous MG90S), VCC=MB102 5V, GND common; HY-SRF05 Trig D24 Echo D26; TCRT5000 D28
-//   HW-201 IR OUT D23; buzzer D22 tone(); NRF disabled
+//   L293D shield stacked; motors M1 (left, D11) / M2 (right, D3) @ ~1 kHz Fast PWM
+//   US 180 deg pan servo on shield SERV_2 (Mega D9 / PH6 / OC2B); HY-SRF05 Trig D24 Echo D26
+//   TCRT5000 cliff D28; HW-201 ground IR OUT D23; buzzer D22 tone()
 //
 // See config.h for pin #defines and timing constants.
 // =====================================================================
@@ -611,6 +611,8 @@ void onMqttMessage(char* topic, uint8_t* payload, unsigned int length) {
     }
 #if ROBOT_ENABLED
     if (cmd.type == CmdType::ROBOT) {
+        const bool isStatusQuery =
+            (cmd.robotMode < 0 && cmd.robotOn < 0 && !cmd.robotAction[0]);
         // mode takes precedence; on true/false maps to auto/off for compat
         if (cmd.robotMode >= 0) {
             if (cmd.robotMode == 0) nav.setMode(RobotMode::OFF);
@@ -626,18 +628,43 @@ void onMqttMessage(char* topic, uint8_t* payload, unsigned int length) {
                              cmd.robotSpeed >= 0 ? (uint8_t)cmd.robotSpeed : 0,
                              cmd.robotMs);
         }
-        char ackBuf[176];
-        snprintf_P(ackBuf, sizeof(ackBuf),
-                   PSTR("{\"v\":1,\"id\":\"%s\",\"ok\":%S,\"cmd\":\"robot\",\"on\":%S,\"mode\":\"%s\",\"st\":\"%c\",\"cm\":%u,\"action\":\"%s\"}"),
-                   cmd.id, actOk ? PSTR("true") : PSTR("false"),
-                   nav.enabled() ? PSTR("true") : PSTR("false"),
-                   nav.modeStr(), nav.stateChar(), (unsigned)nav.distCm(),
-                   cmd.robotAction[0] ? cmd.robotAction : "");
+        // Single MQTT ACK carries complete state (+ scan distances when scan/span ran).
+        // Suppress redundant queued mode/manual/scan event so AT+CIPSEND runs only once!
+        nav.clearPendingEvt();
+        const bool hasScan = (!strcmp(cmd.robotAction, "scan") || !strcmp(cmd.robotAction, "span"));
+        char ackBuf[200];
+        if (hasScan) {
+            snprintf_P(ackBuf, sizeof(ackBuf),
+                       PSTR("{\"v\":1,\"id\":\"%s\",\"ok\":%S,\"cmd\":\"robot\",\"on\":%S,\"mode\":\"%s\",\"st\":\"%c\",\"cm\":%u,\"l\":%u,\"c\":%u,\"r\":%u,\"action\":\"%s\"}"),
+                       cmd.id, actOk ? PSTR("true") : PSTR("false"),
+                       nav.enabled() ? PSTR("true") : PSTR("false"),
+                       nav.modeStr(), nav.stateChar(), (unsigned)nav.distCm(),
+                       (unsigned)nav.leftCm(), (unsigned)nav.centerCm(), (unsigned)nav.rightCm(),
+                       cmd.robotAction);
+        } else {
+            snprintf_P(ackBuf, sizeof(ackBuf),
+                       PSTR("{\"v\":1,\"id\":\"%s\",\"ok\":%S,\"cmd\":\"robot\",\"on\":%S,\"mode\":\"%s\",\"st\":\"%c\",\"cm\":%u,\"spd\":%u%S,\"action\":\"%s\"}"),
+                       cmd.id, actOk ? PSTR("true") : PSTR("false"),
+                       nav.enabled() ? PSTR("true") : PSTR("false"),
+                       nav.modeStr(), nav.stateChar(), (unsigned)nav.distCm(),
+                       (unsigned)nav.motors().speed(),
+                       isStatusQuery ? PSTR(",\"status\":true") : PSTR(""),
+                       cmd.robotAction[0] ? cmd.robotAction : "");
+        }
         net.publishEvent(ackBuf);
 #if DEBUG_ENABLED
         Serial.print(F("[ROBOT] mode=")); Serial.print(nav.modeStr());
         Serial.print(F(" en=")); Serial.println(nav.enabled() ? F("1") : F("0"));
 #endif
+        return;
+    }
+#else
+    if (cmd.type == CmdType::ROBOT) {
+        char ackBuf[96];
+        snprintf_P(ackBuf, sizeof(ackBuf),
+                   PSTR("{\"v\":1,\"id\":\"%s\",\"ok\":false,\"cmd\":\"robot\",\"err\":\"disabled\"}"),
+                   cmd.id);
+        net.publishEvent(ackBuf);
         return;
     }
 #endif
@@ -656,6 +683,15 @@ void onMqttMessage(char* topic, uint8_t* payload, unsigned int length) {
                    ir.saturated() ? 1 : 0, ir.ambientSweeps(), ir.ambientPct(), ir.rawBits(), ir.rxIdleLow() ? 1 : 0,
                    ir.testing(), ir.testing() ? cmd.secs : 0, ir.nearCount());
         net.publishEvent(b);
+        return;
+    }
+#else
+    if (cmd.type == CmdType::IR) {
+        char ackBuf[96];
+        snprintf_P(ackBuf, sizeof(ackBuf),
+                   PSTR("{\"v\":1,\"id\":\"%s\",\"ok\":false,\"cmd\":\"ir\",\"err\":\"disabled\"}"),
+                   cmd.id);
+        net.publishEvent(ackBuf);
         return;
     }
 #endif
@@ -704,6 +740,15 @@ void onMqttMessage(char* topic, uint8_t* payload, unsigned int length) {
     }
     // A face command ends a running scan first (documented behaviour).
     if (scanner.isActive()) endScan(DEVICE_ID);
+#else
+    if (cmd.type == CmdType::SCAN || cmd.type == CmdType::SCANREPORT) {
+        char ackBuf[96];
+        snprintf_P(ackBuf, sizeof(ackBuf),
+                   PSTR("{\"v\":1,\"id\":\"%s\",\"ok\":false,\"cmd\":\"scan\",\"err\":\"disabled\"}"),
+                   cmd.id);
+        net.publishEvent(ackBuf);
+        return;
+    }
 #endif
 
     // Apply the new emotion (StateManager handles TTL and display state).
@@ -825,21 +870,23 @@ void setup() {
 #if VOICE_ENABLED
         vp = &voice;
 #endif
-        // AFMotor deferred; nav bit-bang SERVO_2/D10.
+        // AFMotor deferred; nav bit-bang on shield SERV_2 (SERVO_PIN).
         nav.begin(irp, vp);
         nav.attachForNav();
         servoClaimPin(SERVO_PIN);
-        Serial.println(F("[BOOT] SERVO_2/D10 claimed; idle US pan OFF (use span|scan)"));
+        Serial.print(F("[BOOT] SERV_2 (D"));
+        Serial.print((int)SERVO_PIN);
+        Serial.println(F(") claimed; idle US pan OFF (use span|scan)"));
         Serial.println(F("[BOOT] ROBOT_AUTOSTART=0; MQTT mode/action or Serial robot 1 / manual / fwd"));
         Serial.println(F("[BOOT] D23=ground/cliff IR (nav assist); D28=TCRT cliff; US front obstacle"));
         Serial.println(F("[BOOT] desk: span|mtest|fwd|back|left/right|stop|scan|speed N|manual|auto|robot 1/0"));
         Buzzer::reclaimServoPin();
 #if SERVO_BOOT_FORCE_PAN
-    Serial.println(F("********** BOOT FORCE PAN - WATCH HORN SER2/D10 NOW **********"));
+    Serial.println(F("********** BOOT FORCE PAN **********"));
     nav.forceIdlePan();
     Serial.println(F("********** BOOT FORCE PAN DONE **********"));
 #else
-    Serial.println(F("[BOOT] SERVO boot FOV pan OFF - horn quiet until span/scan"));
+    Serial.println(F("[BOOT] SERVO boot FOV pan OFF - horn centered at 90 deg until span/scan"));
 #endif
     Serial.println(F("********** BOOT MOTOR PROVE - OCR/OE (wheels need EXT_PWR) **********"));
     {
