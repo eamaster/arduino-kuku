@@ -67,11 +67,11 @@
 #define MOTOR_RIGHT_CH         2       // Shield M2 = Mega D3  (PE5 / Timer3 OC3C)
 #define MOTOR_LEFT_POLARITY    1       // set -1 if left wheel spins backward on fwd
 #define MOTOR_RIGHT_POLARITY   1       // set -1 if right wheel spins backward on fwd
-#define MOTOR_SPEED_DEFAULT  240       // 0..255 (~1 kHz Fast PWM)
-#define MOTOR_SPEED_TURN     200       // differential turn floor (>=200 overcomes L293D drop)
-#define MOTOR_MIN_PROVE_PWM  180       // minimum OCR value expected during self-test prove
-#define MOTOR_RAMP_MS        150       // soft accel/decel window (~100-200ms)
-#define MOTOR_RAMP_STEP       25       // PWM steps per ramp tick
+#define MOTOR_SPEED_DEFAULT  255       // 0..255: full PWM for maximum motor torque
+#define MOTOR_SPEED_TURN     255       // full PWM to overcome differential turn friction
+#define MOTOR_MIN_PROVE_PWM  200       // minimum OCR value expected during self-test prove
+#define MOTOR_RAMP_MS         40       // snappy ramp-up for immediate torque
+#define MOTOR_RAMP_STEP      128       // PWM steps per ramp tick (full power in ~40ms)
 #define MANUAL_TIMEOUT_MS    30000UL   // manual mode auto-off if idle
 #define MANUAL_MOVE_MS_DEF   1800UL    // default timed manual burst (post-ACK compensated)
 #define OBS_MQTT_MIN_MS      60000UL   // obstacle MQTT evt at most 1/min
@@ -102,15 +102,16 @@
 #define SERVO_US_CCW          SERVO_US_MAX
 #define SERVO_US_STOP         SERVO_US_MID
 
-// Safe watch-around angles (strict hardware limits, total sweep = 120 deg << 270 deg):
-// Center is FRONT position (90 deg). Looking left/right sweeps +/-60 deg.
-#define SERVO_SAFE_MIN_DEG      30     // ~60 deg right of center (~1167 us)
-#define SERVO_SAFE_MAX_DEG     150     // ~60 deg left of center (~1833 us)
-#define SERVO_ANGLE_RIGHT       30     // watch right (~60 deg right)
+// Full 180-degree radar watch-around arc (0..180 deg, centered at 90 deg FRONT):
+// Matches 180-degree semi-circular radar display (0 deg = right, 90 deg = front, 180 deg = left).
+// 180 deg <= 270 deg strictly protects ultrasonic wiring from cable strain/wrapping.
+#define SERVO_SAFE_MIN_DEG       0     // 0 deg right (1000 us)
+#define SERVO_SAFE_MAX_DEG     180     // 180 deg left (2000 us)
+#define SERVO_ANGLE_RIGHT        0     // watch right (0 deg)
 #define SERVO_ANGLE_CENTER      90     // FRONT position (straight ahead, 1500 us)
-#define SERVO_ANGLE_LEFT       150     // watch left (~60 deg left)
-#define SERVO_HOLD_MS          440UL   // 50 Hz pulse train duration to reach angle, then LOW
-#define SERVO_SETTLE_MS         60UL   // post-move settle before ultrasonic ping
+#define SERVO_ANGLE_LEFT       180     // watch left (180 deg)
+#define SERVO_HOLD_MS          480UL   // 50 Hz pulse train duration to reach angle, then LOW
+#define SERVO_SETTLE_MS         80UL   // post-move settle before ultrasonic ping
 // Optional periodic idle scan / boot full sweep (0 = quiet center-only on boot)
 #define SERVO_US_IDLE_SCAN       0
 #define SERVO_BOOT_FORCE_PAN     0
@@ -124,13 +125,12 @@
 #define CLIFF_PIN           28      // TCRT5000 digital D0
 #define CLIFF_ACTIVE_LOW    1       // LOW = no reflection = edge/cliff
 #define NAV_TICK_MS         50UL
-#define NAV_REVERSE_MS      450UL
-#define NAV_TURN_MS         550UL
-// Cliff debounce (desk/open-air): one reverse+turn, then HOLD until ground returns.
-// Prevents reverse thrash + Telegram flood + tone spam stealing Timer2.
+#define NAV_REVERSE_MS      850UL   // sufficient reverse burst to pull IR away from hole
+#define NAV_TURN_MS         600UL
+// Cliff debounce: continuous protection (re-trigger immediately on new hole).
 #define CLIFF_MQTT_MIN_MS      60000UL  // MQTT cliff evt at most 1/min
-#define CLIFF_RETRIGGER_MS     8000UL   // min gap between cliff reverse entries
-#define CLIFF_HOLD_AFTER       1        // after reverse+turn, HOLD motors if still cliff
+#define CLIFF_RETRIGGER_MS     1000UL   // min gap between cliff reverse entries
+#define CLIFF_HOLD_AFTER       0        // 0=allow rescue turn/escape after reverse
 
 #define VOICE_ENABLED       0   // DFPlayer removed (schematic v3); use buzzer
 // DFPlayer SD layout (folder 01, tracks 001..):

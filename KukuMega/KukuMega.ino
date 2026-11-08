@@ -880,7 +880,7 @@ void setup() {
         vp = &voice;
 #endif
         // AFMotor deferred; nav bit-bang on shield SERV_2 (SERVO_PIN).
-        nav.begin(irp, vp);
+        nav.begin(irp, vp, &display, &state, &buzzer);
         nav.attachForNav();
         servoClaimPin(SERVO_PIN);
         Serial.print(F("[BOOT] SERV_2 (D"));

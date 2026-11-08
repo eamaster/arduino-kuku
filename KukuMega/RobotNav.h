@@ -18,6 +18,8 @@
 #include "Voice.h"
 #include "IR.h"
 #include "Buzzer.h"
+#include "DisplayRenderer.h"
+#include "StateManager.h"
 
 enum class NavState : uint8_t {
     IDLE = 0,
@@ -42,11 +44,19 @@ public:
     RobotNav() : st_(NavState::IDLE), mode_(RobotMode::OFF), enabled_(false),
                  distC_(0), distL_(0), distR_(0),
                  stateUntil_(0), lastTick_(0), lastPhrase_(0),
-                 servoCmd_(SERVO_ANGLE_CENTER), idleScanNext_(0) {}
+                 servoCmd_(SERVO_ANGLE_CENTER), idleScanNext_(0),
+                 display_(nullptr), state_(nullptr), buzzer_(nullptr),
+                 lastProblemEm_(Emotion::COUNT), lastProblemMs_(0) {}
 
-    void begin(IrProx* ir, VoicePlayer* voice) {
+    void begin(IrProx* ir, VoicePlayer* voice, DisplayRenderer* display = nullptr,
+               StateManager* state = nullptr, Buzzer* buzzer = nullptr) {
         ir_ = ir;
         voice_ = voice;
+        display_ = display;
+        state_ = state;
+        buzzer_ = buzzer;
+        lastProblemEm_ = Emotion::COUNT;
+        lastProblemMs_ = 0;
         ultrasonicInitPins();
         pinMode(CLIFF_PIN, INPUT_PULLUP);
         motors_.begin();
@@ -63,6 +73,24 @@ public:
         st_ = NavState::IDLE;
         motors_.stop();
 #endif
+    }
+
+    void reportProblem(Emotion em, const char* bubbleText, uint16_t secs = 3, bool force = false) {
+        uint32_t now = millis();
+        if (!force && em == lastProblemEm_ && (now - lastProblemMs_ < 1800UL)) {
+            return;
+        }
+        lastProblemEm_ = em;
+        lastProblemMs_ = now;
+        if (display_) {
+            display_->say(bubbleText, secs);
+        }
+        if (state_) {
+            state_->applyEmotion(em, secs);
+        }
+        if (buzzer_) {
+            buzzer_->chimeFor(em);
+        }
     }
 
     void setEnabled(bool on) {
@@ -86,6 +114,7 @@ public:
             motors_.stop();
             st_ = NavState::IDLE;
             servoCenter(300);
+            reportProblem(Emotion::NEUTRAL, "ROBOT OFF|Motors stopped|Standby mode", 2);
 #if DEBUG_ENABLED
             Serial.println(F("[NAV] mode OFF -> IDLE motors STOP"));
 #endif
@@ -102,6 +131,7 @@ public:
             if (isHoleOrSpaceAtBottom()) {
                 motors_.stop();
                 st_ = NavState::CLIFF_HOLD;
+                reportProblem(Emotion::SURPRISED, "HOLE DETECTED!|Motors halted|Clear ground", 3);
 #if DEBUG_ENABLED
                 Serial.println(F("[NAV] mode AUTO -> CLIFF_HOLD (hole/space at bottom!)"));
 #endif
@@ -109,6 +139,7 @@ public:
             } else {
                 st_ = NavState::DRIVE;
                 motors_.forward();
+                reportProblem(Emotion::HAPPY, "AUTO MODE ON|Cruising FWD|Radar Active", 2);
 #if DEBUG_ENABLED
                 Serial.print(F("[NAV] mode AUTO -> DRIVE irGroundArmed="));
                 Serial.println(irGroundSeenInAuto_ ? 1 : 0);
@@ -122,6 +153,7 @@ public:
             st_ = NavState::IDLE;
             touchManual_();
             servoCenter(200);
+            reportProblem(Emotion::NEUTRAL, "MANUAL MODE|Steer via cmd|fwd/back/turn", 2);
 #if DEBUG_ENABLED
             Serial.println(F("[NAV] mode MANUAL -> ready"));
 #endif
@@ -151,6 +183,7 @@ public:
             pendingManualMs_ = 0;
             lastManualAction_[0] = 0;
             servoCenter(200);
+            reportProblem(Emotion::NEUTRAL, "MANUAL STOP|Motors idle", 2);
             queueManualEvt_("stop", true);
             return true;
         }
@@ -159,6 +192,7 @@ public:
             manualUntil_ = 0;
             pendingManualMs_ = 0;
             servoCenter(360);
+            reportProblem(Emotion::HAPPY, "SERVO CENTER|Front 90 deg", 2);
             queueManualEvt_("center", true);
             return true;
         }
@@ -182,12 +216,18 @@ public:
             !strcmp(action, "left") || !strcmp(action, "right")) {
             if (!strcmp(action, "fwd") && isHoleOrSpaceAtBottom()) {
                 motors_.stop();
+                delay(30);
+                motors_.setSpeed(MOTOR_SPEED_DEFAULT);
+                motors_.kickBackward(); // Immediately back away from the hole
+                delay(500);
+                motors_.stop();
                 st_ = NavState::IDLE;
                 manualUntil_ = 0;
                 pendingManualMs_ = 0;
                 clearManualDriveIgnore_();
+                reportProblem(Emotion::SURPRISED, "HOLE AT BOTTOM|Cannot go FWD|Backing away!", 3, true);
 #if DEBUG_ENABLED
-                Serial.println(F("[NAV] MANUAL fwd REJECTED: hole/space at bottom (IR detection LED OFF)"));
+                Serial.println(F("[NAV] MANUAL fwd REJECTED: hole at bottom -> back away"));
 #endif
                 queueManualEvt_("fwd", false);
                 maybeCliffEvt_();
@@ -197,10 +237,19 @@ public:
             benchIgnoreCliff_ = (strcmp(action, "fwd") != 0); // protect forward, permit rescue reverse/turn
             motors_.ensureBegun();
             motors_.forceEnable();
-            if (!strcmp(action, "fwd")) motors_.kickForward();
-            else if (!strcmp(action, "back")) motors_.kickBackward();
-            else if (!strcmp(action, "left")) motors_.kickTurnLeft();
-            else motors_.kickTurnRight();
+            if (!strcmp(action, "fwd")) {
+                motors_.kickForward();
+                reportProblem(Emotion::HAPPY, "MANUAL DRIVE|Moving forward", 2);
+            } else if (!strcmp(action, "back")) {
+                motors_.kickBackward();
+                reportProblem(Emotion::THINKING, "MANUAL REVERSE|Moving backward", 2);
+            } else if (!strcmp(action, "left")) {
+                motors_.kickTurnLeft();
+                reportProblem(Emotion::HAPPY, "MANUAL TURN|Turning left", 2);
+            } else {
+                motors_.kickTurnRight();
+                reportProblem(Emotion::HAPPY, "MANUAL TURN|Turning right", 2);
+            }
 
             st_ = NavState::MANUAL_MOVE;
             manualKickMs_ = millis();
@@ -406,22 +455,27 @@ public:
 
             if (st_ == NavState::MANUAL_MOVE && !strcmp(lastManualAction_, "fwd") && isHoleOrSpaceAtBottom()) {
                 motors_.stop();
+                motors_.kickBackward();
+                delay(400);
+                motors_.stop();
                 st_ = NavState::IDLE;
                 manualUntil_ = 0;
                 pendingManualMs_ = 0;
                 clearManualDriveIgnore_();
                 lastManualAction_[0] = 0;
+                reportProblem(Emotion::SURPRISED, "HOLE DETECTED!|Stopping &|Backing away...", 3, true);
 #if DEBUG_ENABLED
-                Serial.println(F("[NAV] MANUAL fwd ABORTED: hole/space at bottom! Motors STOP."));
+                Serial.println(F("[NAV] MANUAL fwd ABORTED: hole/space at bottom! Stopped & backed away."));
 #endif
                 maybeCliffEvt_();
-                logMotor_("MANUAL fwd hole stop");
+                logMotor_("MANUAL fwd hole back");
             } else if (!benchIgnoreCliff_ && isHoleOrSpaceAtBottom()) {
                 if (st_ != NavState::IDLE) {
                     motors_.stop();
                     st_ = NavState::IDLE;
                     manualUntil_ = 0;
                     clearManualDriveIgnore_();
+                    reportProblem(Emotion::SURPRISED, "HOLE DETECTED!|Drop-off ahead|Motors stopped", 3, true);
                     logMotor_("MANUAL cliff e-stop");
                 }
             }
@@ -437,10 +491,8 @@ public:
         if (isHoleOrSpaceAtBottom()) {
             const bool recovering =
                 (st_ == NavState::CLIFF_REVERSE) ||
-                (st_ == NavState::CLIFF_HOLD) ||
                 (st_ == NavState::TURN_LEFT) ||
-                (st_ == NavState::TURN_RIGHT) ||
-                (st_ == NavState::REVERSE);
+                (st_ == NavState::TURN_RIGHT);
             if (!recovering) {
                 const bool cooled = (now - lastCliffAction_ >= CLIFF_RETRIGGER_MS);
                 if (cooled) {
@@ -452,12 +504,14 @@ public:
                     st_ = NavState::CLIFF_REVERSE;
                     stateUntil_ = now + NAV_REVERSE_MS;
                     lastCliffAction_ = now;
+                    reportProblem(Emotion::SURPRISED, "HOLE DETECTED!|Stopping &|Backing away...", 3, true);
                     logMotor_("BACK cliff/hole");
                     maybeCliffEvt_();
                 } else {
                     motors_.stop();
                     st_ = NavState::CLIFF_HOLD;
                     stateUntil_ = now + 200UL;
+                    reportProblem(Emotion::SURPRISED, "EDGE DETECTED!|Drop-off ahead|Motors stopped", 3);
                     logMotor_("HOLD cliff (retrig)");
                 }
             }
@@ -467,6 +521,7 @@ public:
 #endif
             motors_.forward();
             st_ = NavState::DRIVE;
+            reportProblem(Emotion::HAPPY, "GROUND CLEAR!|Cruising FWD", 2);
             logMotor_("FWD cliff clear");
         }
 
@@ -485,6 +540,7 @@ public:
 #endif
                 motors_.stop();
                 sayObstacle();
+                reportProblem(Emotion::THINKING, "OBSTACLE AHEAD|Scanning 180|Deciding path", 2);
                 st_ = NavState::STOPPED;
                 stateUntil_ = now + 80UL;
                 logMotor_("STOP us");
@@ -534,27 +590,32 @@ public:
                     motors_.backward();
                     st_ = NavState::REVERSE;
                     stateUntil_ = now + NAV_REVERSE_MS;
+                    reportProblem(Emotion::SAD, "ALL BLOCKED!|Backing away &|Turning round", 2);
                     logMotor_("BACK both");
                 } else if (!lBlocked && !rBlocked && cClear &&
                            (uint16_t)abs((int)distL_ - (int)distR_) <= margin) {
                     if (isHoleOrSpaceAtBottom()) {
                         motors_.stop();
                         st_ = NavState::CLIFF_HOLD;
+                        reportProblem(Emotion::SURPRISED, "HOLE DETECTED!|Motors halted|Clear ground", 3);
                         logMotor_("HOLD hole in decide");
                     } else {
                         motors_.forward();
                         st_ = NavState::DRIVE;
+                        reportProblem(Emotion::HAPPY, "PATH IS CLEAR!|Cruising FWD", 2);
                         logMotor_("FWD clear");
                     }
                 } else if (distL_ >= distR_ + margin || (!lBlocked && rBlocked)) {
                     motors_.turnLeft();
                     st_ = NavState::TURN_LEFT;
                     stateUntil_ = now + NAV_TURN_MS;
+                    reportProblem(Emotion::THINKING, "OBSTACLE RIGHT|Steering left|Way is clear", 2);
                     logMotor_("TURN_L");
                 } else {
                     motors_.turnRight();
                     st_ = NavState::TURN_RIGHT;
                     stateUntil_ = now + NAV_TURN_MS;
+                    reportProblem(Emotion::THINKING, "OBSTACLE LEFT!|Steering right|Way is clear", 2);
                     logMotor_("TURN_R");
                 }
             }
@@ -562,8 +623,15 @@ public:
 
         case NavState::REVERSE:
             if ((int32_t)(now - stateUntil_) >= 0) {
-                if (distL_ >= distR_) { motors_.turnLeft(); st_ = NavState::TURN_LEFT; }
-                else { motors_.turnRight(); st_ = NavState::TURN_RIGHT; }
+                if (distL_ >= distR_) {
+                    motors_.turnLeft();
+                    st_ = NavState::TURN_LEFT;
+                    reportProblem(Emotion::THINKING, "TURNING LEFT|After reverse", 2);
+                } else {
+                    motors_.turnRight();
+                    st_ = NavState::TURN_RIGHT;
+                    reportProblem(Emotion::THINKING, "TURNING RIGHT|After reverse", 2);
+                }
                 stateUntil_ = now + NAV_TURN_MS;
             }
             break;
@@ -571,16 +639,18 @@ public:
         case NavState::TURN_LEFT:
         case NavState::TURN_RIGHT:
             if ((int32_t)(now - stateUntil_) >= 0) {
-                if (cliffTurnPending_ || isHoleOrSpaceAtBottom()) {
+                if (isHoleOrSpaceAtBottom()) {
                     cliffTurnPending_ = false;
                     motors_.stop();
                     st_ = NavState::CLIFF_HOLD;
+                    reportProblem(Emotion::SURPRISED, "EDGE DETECTED!|Drop-off ahead|Motors stopped", 3);
                     logMotor_("HOLD after turn: hole present");
                 } else {
                     cliffTurnPending_ = false;
                     motors_.forward();
                     st_ = NavState::DRIVE;
                     sayHappy();
+                    reportProblem(Emotion::HAPPY, "CRUISING AHEAD|Path is clear", 2);
                     logMotor_("FWD after turn");
                 }
             }
@@ -588,11 +658,19 @@ public:
 
         case NavState::CLIFF_REVERSE:
             if ((int32_t)(now - stateUntil_) >= 0) {
-                motors_.turnLeft();
-                st_ = NavState::TURN_LEFT;
-                stateUntil_ = now + NAV_TURN_MS;
-                cliffTurnPending_ = true;
-                logMotor_("TURN_L after cliff");
+                if (isHoleOrSpaceAtBottom()) {
+                    motors_.stop();
+                    st_ = NavState::CLIFF_HOLD;
+                    reportProblem(Emotion::SURPRISED, "EDGE DETECTED!|Near hole edge|Motors stopped", 3);
+                    logMotor_("HOLD after cliff reverse: still hole");
+                } else {
+                    motors_.turnLeft();
+                    st_ = NavState::TURN_LEFT;
+                    stateUntil_ = now + NAV_TURN_MS;
+                    cliffTurnPending_ = true;
+                    reportProblem(Emotion::THINKING, "TURNING AWAY|From edge...|Steering L", 2);
+                    logMotor_("TURN_L after cliff");
+                }
             }
             break;
 
@@ -634,18 +712,25 @@ private:
     }
 
     void moveAngleAndSettle_(uint8_t deg, const char* label) {
-        emitPhase_(servoAngleToUs(deg), SERVO_HOLD_MS, label);
+        int delta = abs((int)deg - (int)servoCmd_);
+        uint32_t holdMs = SERVO_HOLD_MS;
+        if (delta >= 120) {
+            holdMs += 120; // Extra transit time for wide angle sweep (e.g. 180 deg to 0 deg)
+        }
+        emitPhase_(servoAngleToUs(deg), holdMs, label);
         servoCmd_ = deg;
         if (SERVO_SETTLE_MS > 0) settleMs_(SERVO_SETTLE_MS);
     }
 
     void lookAroundScan_(const char* tag) {
-        // Safe watch-around: sweep is strictly limited to ~120 deg (way below 270 deg)
-        // 1. Look Left (150 deg, ~60 deg left of front)
+        // Full 180-deg sweep scan as per radar display (0 deg right, 90 deg center, 180 deg left)
+        reportProblem(Emotion::THINKING, "SCANNING 180|Checking path.|Left/Right/Mid", 2);
+
+        // 1. Look Left (180 deg)
         moveAngleAndSettle_(SERVO_ANGLE_LEFT, "scan_L");
         distL_ = pingCm();
 
-        // 2. Look Right (30 deg, ~60 deg right of front)
+        // 2. Look Right (0 deg)
         moveAngleAndSettle_(SERVO_ANGLE_RIGHT, "scan_R");
         distR_ = pingCm();
 
@@ -777,11 +862,16 @@ private:
         voice_->happy();
     }
 
-    ChassisMotors motors_;
-    IrProx*       ir_ = nullptr;
-    VoicePlayer*  voice_ = nullptr;
-    NavState      st_;
-    RobotMode     mode_;
+    ChassisMotors    motors_;
+    IrProx*          ir_ = nullptr;
+    VoicePlayer*     voice_ = nullptr;
+    DisplayRenderer* display_ = nullptr;
+    StateManager*    state_ = nullptr;
+    Buzzer*          buzzer_ = nullptr;
+    Emotion          lastProblemEm_ = Emotion::COUNT;
+    uint32_t         lastProblemMs_ = 0;
+    NavState         st_;
+    RobotMode        mode_;
     bool          enabled_;
     bool          benchIgnoreCliff_ = false;
     bool          irGroundSeenInAuto_ = false;
