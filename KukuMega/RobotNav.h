@@ -711,31 +711,51 @@ private:
         Serial.println(frames);
     }
 
-    void moveAngleAndSettle_(uint8_t deg, const char* label) {
-        int delta = abs((int)deg - (int)servoCmd_);
-        uint32_t holdMs = SERVO_HOLD_MS;
-        if (delta >= 120) {
-            holdMs += 120; // Extra transit time for wide angle sweep (e.g. 180 deg to 0 deg)
+    void smoothMoveAngle_(uint8_t targetDeg, const char* label, uint8_t stepDeg = SERVO_SWEEP_STEP_DEG) {
+        if (targetDeg < SERVO_SAFE_MIN_DEG) targetDeg = SERVO_SAFE_MIN_DEG;
+        if (targetDeg > SERVO_SAFE_MAX_DEG) targetDeg = SERVO_SAFE_MAX_DEG;
+
+        int current = (int)servoCmd_;
+        int target = (int)targetDeg;
+        int8_t step = (target >= current) ? (int8_t)stepDeg : -(int8_t)stepDeg;
+
+#if DEBUG_ENABLED
+        Serial.print(F("[SERVO_SLOW] from=")); Serial.print(current);
+        Serial.print(F(" to=")); Serial.print(target);
+        Serial.print(F(" step=")); Serial.print((int)step);
+        Serial.print(F(" label=")); Serial.println(label);
+#endif
+        servoClaimPin(SERVO_PIN);
+        while (current != target) {
+            current += step;
+            if ((step > 0 && current > target) || (step < 0 && current < target)) {
+                current = target;
+            }
+            servoPulseFrame(SERVO_PIN, servoAngleToUs((uint8_t)current));
         }
-        emitPhase_(servoAngleToUs(deg), holdMs, label);
-        servoCmd_ = deg;
+        // Emit 4 holding frames at target angle to firmly settle
+        for (uint8_t i = 0; i < 4; i++) {
+            servoPulseFrame(SERVO_PIN, servoAngleToUs(targetDeg));
+        }
+        servoClaimPin(SERVO_PIN); // pull pin LOW so idle servo draws zero current
+        servoCmd_ = targetDeg;
         if (SERVO_SETTLE_MS > 0) settleMs_(SERVO_SETTLE_MS);
     }
 
     void lookAroundScan_(const char* tag) {
-        // Full 180-deg sweep scan as per radar display (0 deg right, 90 deg center, 180 deg left)
-        reportProblem(Emotion::THINKING, "SCANNING 180|Checking path.|Left/Right/Mid", 2);
+        // Slow smooth 180-deg sweep scan as per radar display (0 deg right, 90 deg center, 180 deg left)
+        reportProblem(Emotion::THINKING, "SCANNING 180|Slow sweep|Checking path", 2);
 
-        // 1. Look Left (180 deg)
-        moveAngleAndSettle_(SERVO_ANGLE_LEFT, "scan_L");
+        // 1. Slow smooth sweep to Left (180 deg)
+        smoothMoveAngle_(SERVO_ANGLE_LEFT, "scan_L");
         distL_ = pingCm();
 
-        // 2. Look Right (0 deg)
-        moveAngleAndSettle_(SERVO_ANGLE_RIGHT, "scan_R");
+        // 2. Slow smooth sweep across to Right (0 deg)
+        smoothMoveAngle_(SERVO_ANGLE_RIGHT, "scan_R");
         distR_ = pingCm();
 
-        // 3. Return to FRONT position (90 deg, straight ahead)
-        moveAngleAndSettle_(SERVO_ANGLE_CENTER, "scan_front");
+        // 3. Slow smooth sweep back to FRONT position (90 deg, straight ahead)
+        smoothMoveAngle_(SERVO_ANGLE_CENTER, "scan_front");
         distC_ = pingCm();
 
         finishScanLogAndEvt_(tag);

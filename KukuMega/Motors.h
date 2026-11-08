@@ -72,7 +72,11 @@ public:
         if (sameTimer3) {
             DDRE |= _BV(5) | _BV(3);
             TCCR3A = _BV(COM3C1) | _BV(COM3A1) | _BV(WGM30);
+#if MOTOR_PWM_PRESCALER_256
+            TCCR3B = _BV(WGM32) | _BV(CS32);
+#else
             TCCR3B = _BV(WGM32) | _BV(CS31) | _BV(CS30);
+#endif
         } else {
             rearmChannelPwm_(MOTOR_LEFT_CH);
             rearmChannelPwm_(MOTOR_RIGHT_CH);
@@ -205,25 +209,41 @@ private:
 #if defined(__AVR_ATmega1280__) || defined(__AVR_ATmega2560__)
     static void rearmChannelPwm_(uint8_t ch) {
         switch (ch) {
-        case 1: // M1 = D11 (PB5 / OC1A) @ 976 Hz 8-bit Fast PWM
+        case 1: // M1 = D11 (PB5 / OC1A)
             DDRB  |= _BV(5);
             TCCR1A = _BV(COM1A1) | _BV(WGM10);
-            TCCR1B = _BV(WGM12) | _BV(CS11) | _BV(CS10);
+#if MOTOR_PWM_PRESCALER_256
+            TCCR1B = _BV(WGM12) | _BV(CS12); // clk/256 = 244 Hz (high inductive torque)
+#else
+            TCCR1B = _BV(WGM12) | _BV(CS11) | _BV(CS10); // clk/64 = 976 Hz
+#endif
             break;
-        case 2: // M2 = D3 (PE5 / OC3C) @ 976 Hz 8-bit Fast PWM
+        case 2: // M2 = D3 (PE5 / OC3C)
             DDRE  |= _BV(5);
             TCCR3A = _BV(COM3C1) | _BV(WGM30);
-            TCCR3B = _BV(WGM32) | _BV(CS31) | _BV(CS30);
+#if MOTOR_PWM_PRESCALER_256
+            TCCR3B = _BV(WGM32) | _BV(CS32); // clk/256 = 244 Hz (high inductive torque)
+#else
+            TCCR3B = _BV(WGM32) | _BV(CS31) | _BV(CS30); // clk/64 = 976 Hz
+#endif
             break;
-        case 3: // M3 = D6 (PH3 / OC4A) @ 976 Hz 8-bit Fast PWM
+        case 3: // M3 = D6 (PH3 / OC4A)
             DDRH  |= _BV(3);
             TCCR4A = _BV(COM4A1) | _BV(WGM40);
+#if MOTOR_PWM_PRESCALER_256
+            TCCR4B = _BV(WGM42) | _BV(CS42);
+#else
             TCCR4B = _BV(WGM42) | _BV(CS41) | _BV(CS40);
+#endif
             break;
-        case 4: // M4 = D5 (PE3 / OC3A) @ 976 Hz 8-bit Fast PWM
+        case 4: // M4 = D5 (PE3 / OC3A)
             DDRE  |= _BV(3);
             TCCR3A = _BV(COM3A1) | _BV(WGM30);
+#if MOTOR_PWM_PRESCALER_256
+            TCCR3B = _BV(WGM32) | _BV(CS32);
+#else
             TCCR3B = _BV(WGM32) | _BV(CS31) | _BV(CS30);
+#endif
             break;
         default:
             break;

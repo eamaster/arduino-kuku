@@ -30,16 +30,17 @@ const HELP_TEXT =
   "🔹 *Power & Modes:*\n" +
   "• `robot on` or `/on` — Turn robot ON in AUTO navigation (obstacle & cliff avoidance)\n" +
   "• `robot off` or `/off` — Turn robot OFF (stops all motors)\n" +
-  "• `manual` or `/manual` — Switch to Manual Steering mode\n\n" +
+  "• `manual` or `/manual` — Switch to Manual Steering mode\n" +
+  "• `speed <0-255>` — Set motor speed / PWM (e.g. `speed 255`)\n\n" +
   "🔹 *Manual Driving:*\n" +
-  "• `fwd` or `/fwd` — Drive forward\n" +
-  "• `back` or `/back` — Reverse backward\n" +
-  "• `left` or `/left` — Pivot left\n" +
-  "• `right` or `/right` — Pivot right\n" +
+  "• `fwd` or `/fwd [ms]` — Drive forward (e.g. `fwd` or `fwd 1000`)\n" +
+  "• `back` or `/back [ms]` — Reverse backward (e.g. `back 1000`)\n" +
+  "• `left` or `/left [ms]` — Pivot left (e.g. `left 600`)\n" +
+  "• `right` or `/right [ms]` — Pivot right (e.g. `right 600`)\n" +
   "• `stop` or `/stop` — Stop motors immediately\n\n" +
   "🔹 *Ultrasonic Servo:*\n" +
   "• `center` or `/center` — Lock US servo forward (90°)\n" +
-  "• `span` or `/span` — Sweep US servo (safe bounds 30°–150°)\n\n" +
+  "• `span` or `scan` or `/scan` — Slow smooth 180° radar sweep (0°–180°)\n\n" +
   "🔹 *Telemetry & Status:*\n" +
   "• `status` or `/status` — Read obstacle distance, cliff IR & drive status";
 
@@ -105,53 +106,35 @@ function resolveRobotAction(text) {
   }
 
   // Motion: Forward
-  if (
-    s === "fwd" ||
-    s === "forward" ||
-    s === "forwards" ||
-    s === "go" ||
-    s === "drive forward" ||
-    s === "go forward" ||
-    s === "move forward" ||
-    s === "ahead" ||
-    s === "straight"
-  ) {
-    return { script: `${BRIDGE}/kuku-fwd`, args: [], label: "Moving FORWARD" };
+  const fwdMatch = s.match(/^(?:fwd|forward|forwards|go|drive forward|go forward|move forward|ahead|straight)(?:\s+(\d+))?$/);
+  if (fwdMatch) {
+    const ms = fwdMatch[1];
+    const args = ms ? [ms] : [];
+    return { script: `${BRIDGE}/kuku-fwd`, args, label: ms ? `Moving FORWARD (${ms}ms)` : "Moving FORWARD" };
   }
 
   // Motion: Backward
-  if (
-    s === "back" ||
-    s === "backward" ||
-    s === "backwards" ||
-    s === "reverse" ||
-    s === "go back" ||
-    s === "move back" ||
-    s === "drive back"
-  ) {
-    return { script: `${BRIDGE}/kuku-back`, args: [], label: "Reversing BACKWARD" };
+  const backMatch = s.match(/^(?:back|backward|backwards|reverse|go back|move back|drive back)(?:\s+(\d+))?$/);
+  if (backMatch) {
+    const ms = backMatch[1];
+    const args = ms ? [ms] : [];
+    return { script: `${BRIDGE}/kuku-back`, args, label: ms ? `Reversing BACKWARD (${ms}ms)` : "Reversing BACKWARD" };
   }
 
   // Motion: Left
-  if (
-    s === "left" ||
-    s === "turn left" ||
-    s === "go left" ||
-    s === "pivot left" ||
-    s === "spin left"
-  ) {
-    return { script: `${BRIDGE}/kuku-left`, args: [], label: "Turning LEFT" };
+  const leftMatch = s.match(/^(?:left|turn left|go left|pivot left|spin left)(?:\s+(\d+))?$/);
+  if (leftMatch) {
+    const ms = leftMatch[1];
+    const args = ms ? [ms] : [];
+    return { script: `${BRIDGE}/kuku-left`, args, label: ms ? `Turning LEFT (${ms}ms)` : "Turning LEFT" };
   }
 
   // Motion: Right
-  if (
-    s === "right" ||
-    s === "turn right" ||
-    s === "go right" ||
-    s === "pivot right" ||
-    s === "spin right"
-  ) {
-    return { script: `${BRIDGE}/kuku-right`, args: [], label: "Turning RIGHT" };
+  const rightMatch = s.match(/^(?:right|turn right|go right|pivot right|spin right)(?:\s+(\d+))?$/);
+  if (rightMatch) {
+    const ms = rightMatch[1];
+    const args = ms ? [ms] : [];
+    return { script: `${BRIDGE}/kuku-right`, args, label: ms ? `Turning RIGHT (${ms}ms)` : "Turning RIGHT" };
   }
 
   // Motion: Stop
@@ -187,7 +170,7 @@ function resolveRobotAction(text) {
     s === "sweep servo" ||
     s === "look around"
   ) {
-    return { script: `${BRIDGE}/kuku-span`, args: [], label: "Sweeping US servo (30° - 150°)" };
+    return { script: `${BRIDGE}/kuku-span`, args: [], label: "Slow 180° radar sweep (0° - 180°)" };
   }
 
   // Status & Telemetry
@@ -219,11 +202,8 @@ function resolveRobotAction(text) {
     return { help: true, text: HELP_TEXT };
   }
 
-  // If text doesn't match a specific command, provide help & telemetry rather than crashing to 429 LLM
-  return {
-    help: true,
-    text: `🤖 Unrecognized command: "${text}"\n\n${HELP_TEXT}`
-  };
+  // If text does not match any robot command, return null so it passes through without blocking
+  return null;
 }
 
 function runAction(action) {

@@ -69,6 +69,7 @@
 #define MOTOR_RIGHT_POLARITY   1       // set -1 if right wheel spins backward on fwd
 #define MOTOR_SPEED_DEFAULT  255       // 0..255: full PWM for maximum motor torque
 #define MOTOR_SPEED_TURN     255       // full PWM to overcome differential turn friction
+#define MOTOR_PWM_PRESCALER_256 1      // 1=244 Hz Fast PWM (prescaler 256): maximizes DC gearmotor torque & breaks stiction
 #define MOTOR_MIN_PROVE_PWM  200       // minimum OCR value expected during self-test prove
 #define MOTOR_RAMP_MS         40       // snappy ramp-up for immediate torque
 #define MOTOR_RAMP_STEP      128       // PWM steps per ramp tick (full power in ~40ms)
@@ -112,6 +113,7 @@
 #define SERVO_ANGLE_LEFT       180     // watch left (180 deg)
 #define SERVO_HOLD_MS          480UL   // 50 Hz pulse train duration to reach angle, then LOW
 #define SERVO_SETTLE_MS         80UL   // post-move settle before ultrasonic ping
+#define SERVO_SWEEP_STEP_DEG     2     // slow, smooth radar sweep: 2 deg / 20ms frame (~100 deg/sec)
 // Optional periodic idle scan / boot full sweep (0 = quiet center-only on boot)
 #define SERVO_US_IDLE_SCAN       0
 #define SERVO_BOOT_FORCE_PAN     0
@@ -120,8 +122,8 @@
 #define US_TRIG_PIN         24
 #define US_ECHO_PIN         26
 #define US_MAX_CM           200
-#define US_OBSTACLE_CM      22      // stop / scan if closer than this (~20-25 cm)
-#define US_CLEAR_CM         30
+#define US_OBSTACLE_CM      28      // stop / scan if closer than 28 cm (safe cushion to prevent collision)
+#define US_CLEAR_CM         35      // clear path threshold (>= 35 cm)
 #define CLIFF_PIN           28      // TCRT5000 digital D0
 #define CLIFF_ACTIVE_LOW    1       // LOW = no reflection = edge/cliff
 #define NAV_TICK_MS         50UL
