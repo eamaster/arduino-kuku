@@ -1,10 +1,10 @@
 # Kuku Mega — Wi-Fi Expressive Companion & Autonomous/Teleoperated Robot
 
-**Firmware:** `1.9.0` · **MCU:** Arduino Mega 1280 (`arduino:avr:mega:cpu=atmega1280`) · **Transport:** ESP-01 (`ESP8266` AT @ `115200` baud) + MQTT v3.1.1 · **AI / Cloud:** OpenClaw on VPS + Telegram + MQTTX
+**Firmware:** `1.9.0` · **MCU:** Arduino Mega 1280 (`arduino:avr:mega:cpu=atmega1280`) · **Transport:** ESP-01 (`ESP8266` AT @ `115200` baud) + MQTT v3.1.1 · **Cloud:** Cloudflare Serverless (Workers & Pages) + OpenClaw VPS + Telegram + MQTTX
 
 **Kuku** is an embedded physical companion and differential-drive robot built on an **Arduino Mega 1280**. It renders expressive animated faces, word-wrapped speech bubbles, and live sensor/navigation telemetry on a **Nokia 5110 (`PCD8544`)** LCD while driving a 2WD **L293D (`AFMotor`)** chassis (`M1`/`M2` at `976 Hz` Fast PWM) equipped with a `180°` positional pan servo (`SG90` / `MG90S`) on shield **`SERV_2` (`Mega D9`)**, **HY-SRF05** ultrasonic ranger, dual ground/cliff IR sensors (**TCRT5000** + downward **HW-201**), **LM35** thermometer, **LDR** ambient light sensor, and passive chime **buzzer**.
 
-Over Wi-Fi and MQTT, Kuku connects directly to cloud or LAN brokers to pair with **OpenClaw** on a Linux VPS (for AI-driven expressions, natural-language robot/sensor control, and rate-limited **Telegram** health/navigation alerts), **MQTTX (`mqttx.app`)**, and the local Node.js/TypeScript CLI in [`bridge/`](./bridge).
+Over Wi-Fi and MQTT, Kuku connects directly to cloud or LAN brokers to pair with **Cloudflare Serverless** (zero-VPS Telegram Bot on Cloudflare Workers + live HTML5 Radar Dashboard on Cloudflare Pages), **OpenClaw** on a Linux VPS (for AI-driven expressions and rate-limited Telegram health/navigation alerts), **MQTTX (`mqttx.app`)**, and the local Node.js/TypeScript CLI in [`bridge/`](./bridge).
 
 ---
 
@@ -16,23 +16,24 @@ Over Wi-Fi and MQTT, Kuku connects directly to cloud or LAN brokers to pair with
 4. [AVR Timer Ownership & Hardware Constraints](#4-avr-timer-ownership--hardware-constraints)
 5. [Firmware Architecture (`KukuMega/`)](#5-firmware-architecture-kukumega)
 6. [Complete MQTT Protocol Reference](#6-complete-mqtt-protocol-reference)
-7. [OpenClaw on VPS Integration (`~/kuku-bridge/` & `vps/`)](#7-openclaw-on-vps-integration-kuku-bridge--vps)
-8. [MQTTX (`mqttx.app`) Complete Setup & Testing Guide](#8-mqttx-mqttxapp-complete-setup--testing-guide)
-9. [Host CLI, TypeScript Bridge & Optional LAN Broker (`bridge/`)](#9-host-cli-typescript-bridge--optional-lan-broker-bridge)
-10. [Building, Flashing & USB Serial Desk Console](#10-building-flashing--usb-serial-desk-console)
-11. [Standalone Hardware Diagnostics (`diagnostics/`)](#11-standalone-hardware-diagnostics-diagnostics)
-12. [Troubleshooting](#12-troubleshooting)
+7. [Cloudflare Serverless Extension (`cloudflare/`)](#7-cloudflare-serverless-extension-cloudflare)
+8. [OpenClaw on VPS Integration (`~/kuku-bridge/` & `vps/`)](#8-openclaw-on-vps-integration-kuku-bridge--vps)
+9. [MQTTX (`mqttx.app`) Complete Setup & Testing Guide](#9-mqttx-mqttxapp-complete-setup--testing-guide)
+10. [Host CLI, TypeScript Bridge & Optional LAN Broker (`bridge/`)](#10-host-cli-typescript-bridge--optional-lan-broker-bridge)
+11. [Building, Flashing & USB Serial Desk Console](#11-building-flashing--usb-serial-desk-console)
+12. [Standalone Hardware Diagnostics (`diagnostics/`)](#12-standalone-hardware-diagnostics-diagnostics)
+13. [Troubleshooting](#13-troubleshooting)
 
 ---
 
 ## 1. System Architecture
 
-### Primary Topology: Direct Public MQTT Broker (PC-Independent)
+### Primary Topology: Direct Public MQTT Broker (PC-Independent & Multi-Cloud)
 
-In production, the Mega's ESP-01 joins 2.4 GHz Wi-Fi via DHCP and opens a plain TCP `:1883` connection directly to `broker.emqx.io` (or a reachable self-hosted Mosquitto broker). No local PC needs to stay powered on.
+In production, the Mega's ESP-01 joins 2.4 GHz Wi-Fi via DHCP and opens a plain TCP `:1883` connection directly to `broker.emqx.io` (or a reachable self-hosted Mosquitto broker). No local PC or paid VPS needs to stay powered on.
 
 ```mermaid
-flowchart LR
+flowchart TD
     subgraph Robot["Kuku Robot (Arduino Mega 1280)"]
         MCU["KukuMega FW 1.9.0<br/>Zero-heap C++ / Soft WDT"]
         LCD["Nokia 5110 LCD<br/>PORTC D30-D34 (~8.5ms blit)"]
@@ -47,23 +48,40 @@ flowchart LR
 
     BROKER(("MQTT Broker<br/>broker.emqx.io<br/>TCP :1883 / WSS :8084"))
 
+    subgraph Cloudflare["Cloudflare Edge (Account: d92e17543a3dbfe6969c9bbe14eb6c1d)"]
+        CF_WORKER["Cloudflare Worker<br/>(kuku-controller)<br/>Telegram Bot Webhook & REST API"]
+        CF_PAGES["Cloudflare Pages<br/>(kuku-dashboard)<br/>Live HTML5 Radar & Telemetry WebApp"]
+    end
+
     subgraph VPS["OpenClaw Linux VPS (~/kuku-bridge/)"]
         HN["health-notify.js<br/>(kuku-health-notify.service)"]
         OC["OpenClaw Agent Skills<br/>kuku-sensors + kuku-face"]
         CLI_VPS["sensors.js / kuku-robot<br/>kuku-brain"]
-        TG["Telegram Bot Channel"]
+        TG_VPS["Telegram Bot Channel"]
         OC --> CLI_VPS
-        HN --> TG
+        HN --> TG_VPS
     end
 
-    subgraph Clients["Developer & Web Clients"]
-        MQTTX["MQTTX Web / Desktop<br/>(mqttx.app)"]
-        HOST["bridge/send.js & bridge.ts<br/>(Host Node.js CLI)"]
+    subgraph Clients["Clients & Users"]
+        TG["Telegram Users"]
+        WEB["Browser / Mobile Dashboard"]
+        MQTTX["MQTTX Web / Desktop"]
+        HOST["bridge/send.js (Local Host)"]
     end
 
-    ESP <-->|"Plain TCP :1883<br/>kuku/<DEVICE_ID>/#"| BROKER
+    ESP <-->|"TCP :1883 (kuku/<DEVICE_ID>/#)"| BROKER
+
+    %% Cloudflare Connections
+    TG <-->|"HTTPS Webhook"| CF_WORKER
+    CF_WORKER -->|"MQTT over WSS :8084"| BROKER
+    WEB <-->|"MQTT over WSS :8084"| BROKER
+    CF_PAGES -.->|"Serves WebApp"| WEB
+
+    %% VPS Connections
     BROKER <-->|"TCP :1883"| HN
     CLI_VPS <-->|"TCP :1883"| BROKER
+
+    %% Direct Clients
     MQTTX <-->|"WSS :8084/mqtt or TCP :1883"| BROKER
     HOST <-->|"TCP :1883"| BROKER
 ```
@@ -110,6 +128,21 @@ arduino-kuku/
 │   ├── StateManager.h                # Emotion state, TTL auto-revert & offline display delay
 │   ├── Voice.h                       # Optional DFPlayer Mini Serial3 driver (disabled by default)
 │   └── WiFiMqttManager.h             # Raw Serial2 ESP-AT state machine, full-duplex EspTcpClient & MQTT
+├── cloudflare/                       # Serverless Cloudflare Extension (Account: d92e17543a3dbfe6969c9bbe14eb6c1d)
+│   ├── README.md                     # Cloudflare architecture & step-by-step setup guide
+│   ├── deploy_cloudflare.ps1         # Windows PowerShell deployment script (Wrangler)
+│   ├── deploy_cloudflare.sh          # Linux/macOS Bash deployment script (Wrangler)
+│   ├── worker/                       # Cloudflare Worker: Telegram Bot Webhook & REST API
+│   │   ├── wrangler.toml             # Edge configuration & environment bindings
+│   │   ├── package.json
+│   │   └── src/
+│   │       ├── index.js              # Worker routing (/webhook, /api/command, /api/health)
+│   │       ├── mqtt.js               # Zero-dependency MQTT 3.1.1 WebSocket publisher
+│   │       └── commands.js           # Unified command parser (matching VPS & firmware)
+│   └── dashboard/                    # Cloudflare Pages: Real-time HTML5 Radar & Telemetry WebApp
+│       ├── index.html                # Standalone responsive UI with live radar canvas & joystick
+│       ├── package.json
+│       └── _headers                  # Security & CORS headers
 ├── bridge/                           # Host Node.js CLI, TypeScript Bridge & Optional LAN Broker
 │   ├── package.json                  # Scripts: send, demo, typecheck, broker, lan-cloud
 │   ├── .env.example                  # Safe template for broker & DEVICE_ID env vars
@@ -346,7 +379,73 @@ Runs `AT+CWLAP` while keeping MQTT TCP open (~8–12 s) and publishes chunked AP
 
 ---
 
-## 7. OpenClaw on VPS Integration (`~/kuku-bridge/` & `vps/`)
+## 7. Cloudflare Serverless Extension (`cloudflare/`)
+
+For **100% free, zero-maintenance teleoperation and real-time monitoring** without a paid VPS or VPN, Kuku provides a first-class Cloudflare serverless extension linked to your Cloudflare account (**Account ID:** `d92e17543a3dbfe6969c9bbe14eb6c1d`).
+
+### Architecture Overview
+
+```mermaid
+flowchart LR
+    subgraph KukuMega["Kuku Robot (Mega 1280)"]
+        FW["Firmware 1.9.0<br/>ESP-01 Wi-Fi"]
+    end
+
+    BROKER(("MQTT Broker<br/>broker.emqx.io<br/>TCP :1883 / WSS :8084"))
+
+    subgraph Cloudflare["Cloudflare Edge (Account: d92e17543a3dbfe6969c9bbe14eb6c1d)"]
+        WORKER["Cloudflare Worker<br/>(kuku-controller)<br/>Telegram Bot Webhook & REST API"]
+        PAGES["Cloudflare Pages<br/>(kuku-dashboard)<br/>Live HTML5 Radar & Telemetry WebApp"]
+    end
+
+    subgraph Clients["User Endpoints"]
+        TG["Telegram App"]
+        DASH["Browser / Mobile Phone"]
+    end
+
+    FW <-->|"TCP :1883 (kuku/<DEVICE_ID>/#)"| BROKER
+    TG <-->|"Webhook"| WORKER
+    WORKER -->|"MQTT over WSS :8084"| BROKER
+    DASH <-->|"MQTT over WSS :8084"| BROKER
+    PAGES -.->|"Serves WebApp"| DASH
+```
+
+### Components
+
+1. **Cloudflare Worker (`cloudflare/worker/`)**:
+   - Acts as a serverless Telegram Bot webhook: when you message your bot (`/on`, `fwd`, `stop`, `span`, `status`, etc.), the worker resolves the command and transmits an MQTT packet directly to `broker.emqx.io:8084` via native WebSocket.
+   - Zero external npm dependencies: uses standard Web APIs (`WebSocket`, `TextEncoder`, `Uint8Array`).
+   - Also provides a public REST API (`POST /api/command`, `GET /api/health`).
+2. **Cloudflare Pages (`cloudflare/dashboard/`)**:
+   - Real-time HTML5 web dashboard with a $180^\circ$ radar canvas visualizer highlighting Kuku's safe scan FOV ($45^\circ \to 135^\circ$).
+   - Touchscreen/mouse D-Pad (`FWD`, `BACK`, `LEFT`, `RIGHT`, `STOP`) + keyboard hotkeys (WASD / Arrows / Spacebar).
+   - Live sensor cards: Ultrasonic obstacle distance (`cm`), Ground IR (`HW-201` D23 safe vs hole), Cliff (`TCRT5000` D28 safe vs edge), Temperature (`LM35` °C), Ambient Light (`LDR` %), and active motor PWM.
+   - Virtual Nokia 5110 LCD display mirroring the robot's animated facial expressions and word-wrapped speech bubbles.
+
+### Quick Cloudflare Deployment
+
+```bash
+# 1. Authenticate with your Cloudflare account
+npx wrangler login
+
+# 2. Deploy Worker & Dashboard
+# On Windows (PowerShell):
+cd cloudflare
+.\deploy_cloudflare.ps1
+
+# On Linux/macOS:
+cd cloudflare
+bash deploy_cloudflare.sh
+```
+
+### Register Telegram Bot Webhook
+```bash
+curl -X POST "https://api.telegram.org/bot<YOUR_TELEGRAM_BOT_TOKEN>/setWebhook?url=https://kuku-controller.<your-subdomain>.workers.dev"
+```
+
+---
+
+## 8. OpenClaw on VPS Integration (`~/kuku-bridge/` & `vps/`)
 
 On the Linux VPS running **OpenClaw**, Kuku's cloud companion stack resides in `~/kuku-bridge/` and `~/.openclaw/skills/`. Both the Mega and the VPS connect to the same MQTT broker (`broker.emqx.io:1883` by default) and share the same `DEVICE_ID`.
 
@@ -409,7 +508,7 @@ node ~/kuku-bridge/sensors.js health
 
 ---
 
-## 8. MQTTX (`mqttx.app`) Complete Setup & Testing Guide
+## 9. MQTTX (`mqttx.app`) Complete Setup & Testing Guide
 
 [**MQTTX**](https://mqttx.app) (Desktop app or browser-based [**MQTTX Web Client**](https://mqttx.app/web-client)) provides a real-time dashboard to watch all Kuku telemetry/events and send interactive commands from any laptop or phone.
 
@@ -491,7 +590,7 @@ Set the **Publish Topic** in the bottom bar to `kuku/<DEVICE_ID>/command` (`QoS 
 
 ---
 
-## 9. Host CLI, TypeScript Bridge & Optional LAN Broker (`bridge/`)
+## 10. Host CLI, TypeScript Bridge & Optional LAN Broker (`bridge/`)
 
 ### Setup
 
@@ -543,7 +642,7 @@ node send.js watch
 
 ---
 
-## 10. Building, Flashing & USB Serial Desk Console
+## 11. Building, Flashing & USB Serial Desk Console
 
 ### Required Arduino Libraries
 
@@ -588,7 +687,7 @@ When `DEBUG_ENABLED` is `1` in [`KukuMega/config.h`](./KukuMega/config.h), you c
 
 ---
 
-## 11. Standalone Hardware Diagnostics (`diagnostics/`)
+## 12. Standalone Hardware Diagnostics (`diagnostics/`)
 
 Each sketch in [`diagnostics/`](./diagnostics) compiles standalone in Arduino IDE or with `arduino-cli` (and automatically picks up [`KukuMega/config.h`](./KukuMega/config.h) / `secrets.h` if `--build-property "compiler.cpp.extra_flags=-I<path>/KukuMega"` is passed):
 
@@ -606,7 +705,7 @@ Each sketch in [`diagnostics/`](./diagnostics) compiles standalone in Arduino ID
 
 ---
 
-## 12. Troubleshooting
+## 13. Troubleshooting
 
 | Symptom | Root Cause | Solution |
 | :--- | :--- | :--- |

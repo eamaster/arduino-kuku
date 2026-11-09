@@ -1,0 +1,224 @@
+// =====================================================================
+// cloudflare/worker/src/commands.js
+// Unified command resolver & Help text for Kuku Robot
+// Consistent with vps/kuku-direct-control & KukuMega CommandParser.
+// =====================================================================
+
+export const HELP_TEXT =
+  "🤖 *Kuku Robot Cloud Controller*\n" +
+  "Hosted on Cloudflare Edge Serverless\n\n" +
+  "🔹 *Power & Modes:*\n" +
+  "• `robot on` or `/on` — Power ON in AUTO navigation (obstacle & cliff avoidance)\n" +
+  "• `robot off` or `/off` — Power OFF (stops all motors)\n" +
+  "• `manual` or `/manual` — Switch to Manual Steering mode\n" +
+  "• `speed <0-255>` — Set motor speed / PWM (e.g. `speed 255`)\n\n" +
+  "🔹 *Manual Driving:*\n" +
+  "• `fwd` or `/fwd [ms]` — Drive forward (e.g. `fwd 1000`)\n" +
+  "• `back` or `/back [ms]` — Reverse backward (e.g. `back 1000`)\n" +
+  "• `left` or `/left [ms]` — Turn left (e.g. `left 600`)\n" +
+  "• `right` or `/right [ms]` — Turn right (e.g. `right 600`)\n" +
+  "• `stop` or `/stop` — Stop motors immediately\n\n" +
+  "🔹 *Ultrasonic Servo:*\n" +
+  "• `center` or `/center` — Lock US servo forward (90°)\n" +
+  "• `span` or `scan` or `/scan` — Slow smooth front radar sweep (45°–135°, front 90°)\n\n" +
+  "🔹 *Expressions & Speech:*\n" +
+  "• `say <text>` — Show speech bubble on Nokia 5110 LCD\n" +
+  "• `happy`, `sad`, `thinking`, `angry`, `surprised`, `sleeping`, `neutral` — Set face emotion\n\n" +
+  "🔹 *Telemetry & Status:*\n" +
+  "• `status` or `/status` — Read obstacle distance, cliff IR & drive status";
+
+export function normalizeInput(raw) {
+  if (!raw) return "";
+  let s = String(raw).trim().toLowerCase();
+  // Strip Telegram bot mentions (e.g. @Hesamagentbot)
+  s = s.replace(/@\w+/g, "").trim();
+  // Strip leading slash
+  if (s.startsWith("/")) s = s.slice(1).trim();
+  // Strip trailing punctuation
+  s = s.replace(/[!?.,;:]+$/g, "").trim();
+  // Collapse whitespace
+  s = s.replace(/\s+/g, " ");
+  return s;
+}
+
+/**
+ * Resolves a natural-language or slash command into an MQTT JSON payload.
+ *
+ * @param {string} text - Raw input string
+ * @returns {{ payload: object|null, replyText: string, isHelp?: boolean }}
+ */
+export function resolveCommand(text) {
+  const s = normalizeInput(text);
+  if (!s) return { payload: null, replyText: "" };
+
+  // 1. Help
+  if (
+    s === "help" ||
+    s === "robot help" ||
+    s === "robot_help" ||
+    s === "robot" ||
+    s === "start" ||
+    s === "menu" ||
+    s === "commands" ||
+    s === "?"
+  ) {
+    return { payload: null, replyText: HELP_TEXT, isHelp: true };
+  }
+
+  // 2. Speed Command
+  const spdMatch = s.match(/^(?:set )?(?:speed|spd)\s+(\d+)$/);
+  if (spdMatch) {
+    const val = Math.max(0, Math.min(255, parseInt(spdMatch[1], 10)));
+    return {
+      payload: { v: 1, cmd: "robot", speed: val },
+      replyText: `⚡ Motor speed set to ${val}/255`
+    };
+  }
+
+  // 3. Power ON / AUTO
+  if (
+    s === "robot on" ||
+    s === "robot_on" ||
+    s === "on" ||
+    s === "turn on robot" ||
+    s === "turn robot on" ||
+    s === "turn on" ||
+    s === "switch on robot" ||
+    s === "start robot" ||
+    s === "auto" ||
+    s === "auto mode" ||
+    s === "mode auto" ||
+    s === "autonomous"
+  ) {
+    return {
+      payload: { v: 1, cmd: "robot", on: true, mode: "auto" },
+      replyText: "🚀 Kuku powered ON in AUTO Mode (Radar & Cliff active)"
+    };
+  }
+
+  // 4. Power OFF
+  if (
+    s === "robot off" ||
+    s === "robot_off" ||
+    s === "off" ||
+    s === "turn off robot" ||
+    s === "turn robot off" ||
+    s === "turn off" ||
+    s === "switch off robot" ||
+    s === "stop robot" ||
+    s === "shutdown robot"
+  ) {
+    return {
+      payload: { v: 1, cmd: "robot", on: false, mode: "off" },
+      replyText: "🛑 Kuku powered OFF (Motors stopped, Standby mode)"
+    };
+  }
+
+  // 5. Manual Mode
+  if (s === "manual" || s === "robot manual" || s === "manual mode" || s === "mode manual") {
+    return {
+      payload: { v: 1, cmd: "robot", mode: "manual" },
+      replyText: "🎮 Switched to MANUAL mode (steer via fwd/back/left/right/stop)"
+    };
+  }
+
+  // 6. Motion: Forward
+  const fwdMatch = s.match(/^(?:fwd|forward|forwards|go|drive forward|move forward|ahead|straight)(?:\s+(\d+))?$/);
+  if (fwdMatch) {
+    const ms = fwdMatch[1] ? Math.min(60000, parseInt(fwdMatch[1], 10)) : 1000;
+    return {
+      payload: { v: 1, cmd: "robot", mode: "manual", action: "fwd", ms },
+      replyText: `⬆️ Driving FORWARD (${ms}ms)`
+    };
+  }
+
+  // 7. Motion: Backward
+  const backMatch = s.match(/^(?:back|backward|backwards|reverse|go back|move back)(?:\s+(\d+))?$/);
+  if (backMatch) {
+    const ms = backMatch[1] ? Math.min(60000, parseInt(backMatch[1], 10)) : 1000;
+    return {
+      payload: { v: 1, cmd: "robot", mode: "manual", action: "back", ms },
+      replyText: `⬇️ Reversing BACKWARD (${ms}ms)`
+    };
+  }
+
+  // 8. Motion: Left
+  const leftMatch = s.match(/^(?:left|turn left|go left|pivot left)(?:\s+(\d+))?$/);
+  if (leftMatch) {
+    const ms = leftMatch[1] ? Math.min(60000, parseInt(leftMatch[1], 10)) : 600;
+    return {
+      payload: { v: 1, cmd: "robot", mode: "manual", action: "left", ms },
+      replyText: `⬅️ Turning LEFT (${ms}ms)`
+    };
+  }
+
+  // 9. Motion: Right
+  const rightMatch = s.match(/^(?:right|turn right|go right|pivot right)(?:\s+(\d+))?$/);
+  if (rightMatch) {
+    const ms = rightMatch[1] ? Math.min(60000, parseInt(rightMatch[1], 10)) : 600;
+    return {
+      payload: { v: 1, cmd: "robot", mode: "manual", action: "right", ms },
+      replyText: `➡️ Turning RIGHT (${ms}ms)`
+    };
+  }
+
+  // 10. Motion: Stop
+  if (s === "stop" || s === "stop motors" || s === "halt" || s === "brake" || s === "freeze") {
+    return {
+      payload: { v: 1, cmd: "robot", mode: "manual", action: "stop" },
+      replyText: "🛑 STOPPING motors immediately"
+    };
+  }
+
+  // 11. Servo: Center / Front (90 deg)
+  if (s === "center" || s === "front" || s === "center servo" || s === "look front" || s === "look straight") {
+    return {
+      payload: { v: 1, cmd: "robot", mode: "manual", action: "center" },
+      replyText: "🎯 Servo centered forward (90° front)"
+    };
+  }
+
+  // 12. Servo: Scan / Span (45 deg to 135 deg)
+  if (s === "span" || s === "scan" || s === "sweep" || s === "pan" || s === "look around") {
+    return {
+      payload: { v: 1, cmd: "robot", mode: "manual", action: "span" },
+      replyText: "📡 Initiating slow radar sweep (45° right to 135° left, front 90°)"
+    };
+  }
+
+  // 13. Status / Telemetry
+  if (
+    s === "status" ||
+    s === "robot status" ||
+    s === "nav" ||
+    s === "state" ||
+    s === "telemetry" ||
+    s === "sensors" ||
+    s === "info"
+  ) {
+    return {
+      payload: { v: 1, cmd: "robot" },
+      replyText: "📊 Querying robot telemetry & navigation state..."
+    };
+  }
+
+  // 14. Say (Speech Bubble)
+  if (s.startsWith("say ")) {
+    const bubble = text.slice(4).trim();
+    return {
+      payload: { v: 1, cmd: "say", text: bubble.slice(0, 48), secs: 3 },
+      replyText: `💬 Showing speech bubble: "${bubble}"`
+    };
+  }
+
+  // 15. Emotions
+  const emotions = ["happy", "sad", "thinking", "angry", "surprised", "sleeping", "neutral"];
+  if (emotions.includes(s)) {
+    return {
+      payload: { v: 1, emotion: s, ttl: 5 },
+      replyText: `😊 Setting face emotion to: *${s}*`
+    };
+  }
+
+  return { payload: null, replyText: "" };
+}

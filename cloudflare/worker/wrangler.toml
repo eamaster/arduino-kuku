@@ -1,0 +1,14 @@
+name = "kuku-controller"
+main = "src/index.js"
+compatibility_date = "2024-01-01"
+account_id = "d92e17543a3dbfe6969c9bbe14eb6c1d"
+
+[vars]
+CLOUDFLARE_ACCOUNT_ID = "d92e17543a3dbfe6969c9bbe14eb6c1d"
+DEVICE_ID = "kuku-hbi1pql3a2a84p2k"
+MQTT_WSS_URL = "wss://broker.emqx.io:8084/mqtt"
+TOPIC_PREFIX = "kuku"
+
+# Note: Set TELEGRAM_BOT_TOKEN securely via:
+#   npx wrangler secret put TELEGRAM_BOT_TOKEN
+# Or add it to a local .dev.vars file for development.

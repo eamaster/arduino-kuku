@@ -1,0 +1,8 @@
+{
+  "name": "kuku-cloudflare-dashboard",
+  "version": "1.0.0",
+  "description": "Real-time Cloudflare Pages Dashboard for Kuku Robot",
+  "scripts": {
+    "deploy": "wrangler pages deploy ."
+  }
+}
