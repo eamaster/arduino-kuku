@@ -1,13 +1,13 @@
 # =====================================================================
 # deploy_cloudflare.ps1 -- Automated Cloudflare Deployment for Kuku
-# Account: d92e17543a3dbfe6969c9bbe14eb6c1d
+# Account: 767ce92674d0bd477eef696c995faf16
 # =====================================================================
 
 $ErrorActionPreference = "Stop"
 $ScriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 
 Write-Host "==========================================================" -ForegroundColor Cyan
-Write-Host "  Kuku Robot Cloudflare Deployment (Account: d92e17543a3dbfe6969c9bbe14eb6c1d)" -ForegroundColor Cyan
+Write-Host "  Kuku Robot Cloudflare Deployment (Account: 767ce92674d0bd477eef696c995faf16)" -ForegroundColor Cyan
 Write-Host "==========================================================" -ForegroundColor Cyan
 
 # 1. Deploy Cloudflare Worker (Telegram Bot & REST API)

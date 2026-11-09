@@ -57,7 +57,7 @@ export default {
         JSON.stringify({
           status: "online",
           service: "kuku-cloudflare-controller",
-          accountId: env.CLOUDFLARE_ACCOUNT_ID || "d92e17543a3dbfe6969c9bbe14eb6c1d",
+          accountId: env.CLOUDFLARE_ACCOUNT_ID || "767ce92674d0bd477eef696c995faf16",
           deviceId,
           brokerWss: mqttWss,
           commandTopic,

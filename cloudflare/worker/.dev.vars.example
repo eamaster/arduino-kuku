@@ -5,4 +5,5 @@
 TELEGRAM_BOT_TOKEN="your_telegram_bot_token_here"
 DEVICE_ID="kuku-hbi1pql3a2a84p2k"
 MQTT_WSS_URL="wss://broker.emqx.io:8084/mqtt"
-CLOUDFLARE_ACCOUNT_ID="d92e17543a3dbfe6969c9bbe14eb6c1d"
+CLOUDFLARE_ACCOUNT_ID="767ce92674d0bd477eef696c995faf16"
+

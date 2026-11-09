@@ -1,10 +1,10 @@
 name = "kuku-controller"
 main = "src/index.js"
 compatibility_date = "2024-01-01"
-account_id = "d92e17543a3dbfe6969c9bbe14eb6c1d"
+account_id = "767ce92674d0bd477eef696c995faf16"
 
 [vars]
-CLOUDFLARE_ACCOUNT_ID = "d92e17543a3dbfe6969c9bbe14eb6c1d"
+CLOUDFLARE_ACCOUNT_ID = "767ce92674d0bd477eef696c995faf16"
 DEVICE_ID = "kuku-hbi1pql3a2a84p2k"
 MQTT_WSS_URL = "wss://broker.emqx.io:8084/mqtt"
 TOPIC_PREFIX = "kuku"

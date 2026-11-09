@@ -169,7 +169,7 @@ async function runTests() {
     MQTT_WSS_URL,
     TOPIC_PREFIX: "kuku",
     TELEGRAM_BOT_TOKEN,
-    CLOUDFLARE_ACCOUNT_ID: "d92e17543a3dbfe6969c9bbe14eb6c1d"
+    CLOUDFLARE_ACCOUNT_ID: "767ce92674d0bd477eef696c995faf16"
   };
 
   const mockCtx = {
@@ -184,7 +184,7 @@ async function runTests() {
     const json = await res.json();
     assert.strictEqual(json.status, "online");
     assert.strictEqual(json.deviceId, DEVICE_ID);
-    assert.strictEqual(json.accountId, "d92e17543a3dbfe6969c9bbe14eb6c1d");
+    assert.strictEqual(json.accountId, "767ce92674d0bd477eef696c995faf16");
     report("Worker GET /api/health", true);
   } catch (e) {
     report("Worker GET /api/health", false, e);
@@ -325,3 +325,4 @@ runTests().catch((err) => {
   console.error("Fatal test runner error:", err);
   process.exit(1);
 });
+

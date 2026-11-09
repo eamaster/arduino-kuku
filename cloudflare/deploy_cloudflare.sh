@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # =====================================================================
 # deploy_cloudflare.sh -- Automated Cloudflare Deployment for Kuku
-# Account: d92e17543a3dbfe6969c9bbe14eb6c1d
+# Account: 767ce92674d0bd477eef696c995faf16
 # =====================================================================
 set -euo pipefail
 
@@ -9,7 +9,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 echo "=========================================================="
 echo "  Kuku Robot Cloudflare Deployment"
-echo "  Account: d92e17543a3dbfe6969c9bbe14eb6c1d"
+echo "  Account: 767ce92674d0bd477eef696c995faf16"
 echo "=========================================================="
 
 # 1. Deploy Cloudflare Worker

@@ -48,7 +48,7 @@ flowchart TD
 
     BROKER(("MQTT Broker<br/>broker.emqx.io<br/>TCP :1883 / WSS :8084"))
 
-    subgraph Cloudflare["Cloudflare Edge (Account: d92e17543a3dbfe6969c9bbe14eb6c1d)"]
+    subgraph Cloudflare["Cloudflare Edge (Account: 767ce92674d0bd477eef696c995faf16)"]
         CF_WORKER["Cloudflare Worker<br/>(kuku-controller)<br/>Telegram Bot Webhook & REST API"]
         CF_PAGES["Cloudflare Pages<br/>(kuku-dashboard)<br/>Live HTML5 Radar & Telemetry WebApp"]
     end
@@ -128,7 +128,7 @@ arduino-kuku/
 │   ├── StateManager.h                # Emotion state, TTL auto-revert & offline display delay
 │   ├── Voice.h                       # Optional DFPlayer Mini Serial3 driver (disabled by default)
 │   └── WiFiMqttManager.h             # Raw Serial2 ESP-AT state machine, full-duplex EspTcpClient & MQTT
-├── cloudflare/                       # Serverless Cloudflare Extension (Account: d92e17543a3dbfe6969c9bbe14eb6c1d)
+├── cloudflare/                       # Serverless Cloudflare Extension (Account: 767ce92674d0bd477eef696c995faf16)
 │   ├── README.md                     # Cloudflare architecture & step-by-step setup guide
 │   ├── deploy_cloudflare.ps1         # Windows PowerShell deployment script (Wrangler)
 │   ├── deploy_cloudflare.sh          # Linux/macOS Bash deployment script (Wrangler)
@@ -381,7 +381,7 @@ Runs `AT+CWLAP` while keeping MQTT TCP open (~8–12 s) and publishes chunked AP
 
 ## 7. Cloudflare Serverless Extension (`cloudflare/`)
 
-For **100% free, zero-maintenance teleoperation and real-time monitoring** without a paid VPS or VPN, Kuku provides a first-class Cloudflare serverless extension linked to your Cloudflare account (**Account ID:** `d92e17543a3dbfe6969c9bbe14eb6c1d`).
+For **100% free, zero-maintenance teleoperation and real-time monitoring** without a paid VPS or VPN, Kuku provides a first-class Cloudflare serverless extension linked to your Cloudflare account (**Account ID:** `767ce92674d0bd477eef696c995faf16`).
 
 ### Architecture Overview
 
@@ -393,7 +393,7 @@ flowchart LR
 
     BROKER(("MQTT Broker<br/>broker.emqx.io<br/>TCP :1883 / WSS :8084"))
 
-    subgraph Cloudflare["Cloudflare Edge (Account: d92e17543a3dbfe6969c9bbe14eb6c1d)"]
+    subgraph Cloudflare["Cloudflare Edge (Account: 767ce92674d0bd477eef696c995faf16)"]
         WORKER["Cloudflare Worker<br/>(kuku-controller)<br/>Telegram Bot Webhook & REST API"]
         PAGES["Cloudflare Pages<br/>(kuku-dashboard)<br/>Live HTML5 Radar & Telemetry WebApp"]
     end
