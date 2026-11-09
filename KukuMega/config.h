@@ -103,17 +103,24 @@
 #define SERVO_US_CCW          SERVO_US_MAX
 #define SERVO_US_STOP         SERVO_US_MID
 
-// Full 180-degree radar watch-around arc (0..180 deg, centered at 90 deg FRONT):
-// Matches 180-degree semi-circular radar display (0 deg = right, 90 deg = front, 180 deg = left).
-// 180 deg <= 270 deg strictly protects ultrasonic wiring from cable strain/wrapping.
-#define SERVO_SAFE_MIN_DEG       0     // 0 deg right (1000 us)
-#define SERVO_SAFE_MAX_DEG     180     // 180 deg left (2000 us)
-#define SERVO_ANGLE_RIGHT        0     // watch right (0 deg)
-#define SERVO_ANGLE_CENTER      90     // FRONT position (straight ahead, 1500 us)
-#define SERVO_ANGLE_LEFT       180     // watch left (180 deg)
-#define SERVO_HOLD_MS          480UL   // 50 Hz pulse train duration to reach angle, then LOW
-#define SERVO_SETTLE_MS         80UL   // post-move settle before ultrasonic ping
-#define SERVO_SWEEP_STEP_DEG     2     // slow, smooth radar sweep: 2 deg / 20ms frame (~100 deg/sec)
+// Front-only safe radar sweep boundaries:
+// Center is strictly FRONT (90 deg / 1500 us). The robot chassis is behind the sensor.
+// To strictly prevent turning towards the body (which pings the chassis at 4-5cm and
+// causes false obstacle alerts) and to prevent twisting/disconnecting the ultrasonic wires,
+// the watch-around sweep is restricted to a safe front quadrant (+-45 deg from center):
+//   Right:  45 deg (1250 us, front-right)
+//   Center: 90 deg (1500 us, straight ahead)
+//   Left:  135 deg (1750 us, front-left)
+// Peak-to-peak rotation is only 90 deg, keeping wiring completely safe from tangling.
+#define SERVO_SAFE_MIN_DEG      45     // front-right limit (never turns into robot body)
+#define SERVO_SAFE_MAX_DEG     135     // front-left limit (never turns into robot body)
+#define SERVO_ANGLE_RIGHT       45     // front-right scan angle (45 deg)
+#define SERVO_ANGLE_CENTER      90     // FRONT position (straight ahead, 90 deg, 1500 us)
+#define SERVO_ANGLE_LEFT       135     // front-left scan angle (135 deg)
+#define SERVO_HOLD_MS          360UL   // 50 Hz pulse train duration to reach angle, then LOW
+#define SERVO_SETTLE_MS        100UL   // post-move settle before ultrasonic ping
+#define SERVO_SWEEP_STEP_DEG     1     // ultra-smooth, gentle radar sweep: 1 deg per step
+#define SERVO_STEP_DELAY_MS     10UL   // 10ms extra delay per step (~33 deg/sec gentle radar glide)
 // Optional periodic idle scan / boot full sweep (0 = quiet center-only on boot)
 #define SERVO_US_IDLE_SCAN       0
 #define SERVO_BOOT_FORCE_PAN     0

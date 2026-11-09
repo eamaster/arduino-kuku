@@ -40,7 +40,7 @@ const HELP_TEXT =
   "• `stop` or `/stop` — Stop motors immediately\n\n" +
   "🔹 *Ultrasonic Servo:*\n" +
   "• `center` or `/center` — Lock US servo forward (90°)\n" +
-  "• `span` or `scan` or `/scan` — Slow smooth 180° radar sweep (0°–180°)\n\n" +
+  "• `span` or `scan` or `/scan` — Slow smooth front radar sweep (45°–135°, front 90°)\n\n" +
   "🔹 *Telemetry & Status:*\n" +
   "• `status` or `/status` — Read obstacle distance, cliff IR & drive status";
 
@@ -170,7 +170,7 @@ function resolveRobotAction(text) {
     s === "sweep servo" ||
     s === "look around"
   ) {
-    return { script: `${BRIDGE}/kuku-span`, args: [], label: "Slow 180° radar sweep (0° - 180°)" };
+    return { script: `${BRIDGE}/kuku-span`, args: [], label: "Slow front radar sweep (45° - 135°)" };
   }
 
   // Status & Telemetry
@@ -212,7 +212,7 @@ function runAction(action) {
       resolve(action.text);
       return;
     }
-    execFile("bash", [action.script, ...action.args], { timeout: 8000 }, (err, stdout, stderr) => {
+    execFile("bash", [action.script, ...action.args], { timeout: 20000 }, (err, stdout, stderr) => {
       if (err) {
         log(`exec error: ${err.message}`);
         resolve(`⚠️ ${action.label} error: ${stderr || err.message}`);
@@ -246,7 +246,7 @@ export default {
           const result = await runAction(action);
           return { handled: true, text: result };
         },
-        { timeoutMs: 12000 }
+        { timeoutMs: 25000 }
       );
     } catch (e) {
       log(`before_dispatch err: ${e.message}`);
@@ -263,7 +263,7 @@ export default {
           const result = await runAction(action);
           return { handled: true, reply: { text: result } };
         },
-        { timeoutMs: 12000, eligibleTriggers: ["user"] }
+        { timeoutMs: 25000, eligibleTriggers: ["user"] }
       );
     } catch (e) {
       log(`before_agent_reply err: ${e.message}`);

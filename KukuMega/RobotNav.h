@@ -540,7 +540,7 @@ public:
 #endif
                 motors_.stop();
                 sayObstacle();
-                reportProblem(Emotion::THINKING, "OBSTACLE AHEAD|Scanning 180|Deciding path", 2);
+                reportProblem(Emotion::THINKING, "OBSTACLE AHEAD|Scanning front|Deciding path", 2);
                 st_ = NavState::STOPPED;
                 stateUntil_ = now + 80UL;
                 logMotor_("STOP us");
@@ -732,6 +732,9 @@ private:
                 current = target;
             }
             servoPulseFrame(SERVO_PIN, servoAngleToUs((uint8_t)current));
+#if defined(SERVO_STEP_DELAY_MS) && SERVO_STEP_DELAY_MS > 0
+            settleMs_(SERVO_STEP_DELAY_MS);
+#endif
         }
         // Emit 4 holding frames at target angle to firmly settle
         for (uint8_t i = 0; i < 4; i++) {
@@ -743,14 +746,14 @@ private:
     }
 
     void lookAroundScan_(const char* tag) {
-        // Slow smooth 180-deg sweep scan as per radar display (0 deg right, 90 deg center, 180 deg left)
-        reportProblem(Emotion::THINKING, "SCANNING 180|Slow sweep|Checking path", 2);
+        // Slow smooth front sweep scan (SERVO_ANGLE_LEFT to SERVO_ANGLE_RIGHT, front center SERVO_ANGLE_CENTER)
+        reportProblem(Emotion::THINKING, "SCANNING FRONT|Slow sweep|Checking path", 2);
 
-        // 1. Slow smooth sweep to Left (180 deg)
+        // 1. Slow smooth sweep to Left (e.g. 135 deg)
         smoothMoveAngle_(SERVO_ANGLE_LEFT, "scan_L");
         distL_ = pingCm();
 
-        // 2. Slow smooth sweep across to Right (0 deg)
+        // 2. Slow smooth sweep across to Right (e.g. 45 deg)
         smoothMoveAngle_(SERVO_ANGLE_RIGHT, "scan_R");
         distR_ = pingCm();
 
