@@ -30,3 +30,4 @@ echo "  Cloudflare Deployment Complete!"
 echo "  Telegram Webhook Registration:"
 echo "  curl -X POST 'https://api.telegram.org/bot<TOKEN>/setWebhook?url=https://kuku-controller.<your-subdomain>.workers.dev'"
 echo "=========================================================="
+

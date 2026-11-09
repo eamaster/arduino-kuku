@@ -8,10 +8,18 @@
 bridge/.env
 bridge/.env.*
 !bridge/.env.example
+**/.dev.vars
+**/.dev.vars.*
+!**/.dev.vars.example
+**/.env
+**/.env.*
+!**/.env.example
 
-# Node.js
+# Node.js & Cloudflare
 bridge/node_modules/
 bridge/dist/
+cloudflare/**/node_modules/
+**/.wrangler/
 
 # Arduino / AVR Build Artifacts & Backups
 build/

@@ -93,7 +93,7 @@ function makePublishPacket(topic, payloadStr) {
 export async function publishMqttWss(brokerWssUrl, topic, payload, options = {}) {
   const payloadStr = typeof payload === "string" ? payload : JSON.stringify(payload);
   const clientId = options.clientId || `cf-kuku-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
-  const timeoutMs = options.timeoutMs || 5000;
+  const timeoutMs = options.timeoutMs || 8000;
   const startTime = Date.now();
 
   return new Promise((resolve, reject) => {
@@ -164,3 +164,4 @@ export async function publishMqttWss(brokerWssUrl, topic, payload, options = {})
     }
   });
 }
+

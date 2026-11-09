@@ -34,8 +34,10 @@ export function normalizeInput(raw) {
   s = s.replace(/@\w+/g, "").trim();
   // Strip leading slash
   if (s.startsWith("/")) s = s.slice(1).trim();
-  // Strip trailing punctuation
-  s = s.replace(/[!?.,;:]+$/g, "").trim();
+  // Strip trailing punctuation except standalone "?"
+  if (s !== "?") {
+    s = s.replace(/[!?.,;:]+$/g, "").trim();
+  }
   // Collapse whitespace
   s = s.replace(/\s+/g, " ");
   return s;
@@ -222,3 +224,4 @@ export function resolveCommand(text) {
 
   return { payload: null, replyText: "" };
 }
+

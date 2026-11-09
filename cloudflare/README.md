@@ -125,3 +125,4 @@ The Cloudflare Worker exposes a public REST API for programmatic control:
 2. **Zero Credentials in Code**:
    - Secrets are managed via `npx wrangler secret put`.
    - Device IDs and broker URLs are parameterized through `wrangler.toml` and `localStorage`.
+

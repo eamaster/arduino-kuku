@@ -40,3 +40,4 @@ Write-Host "  Cloudflare Deployment Complete!" -ForegroundColor Green
 Write-Host "  Telegram Webhook Setup:" -ForegroundColor Yellow
 Write-Host "  https://api.telegram.org/bot<YOUR_BOT_TOKEN>/setWebhook?url=https://kuku-controller.<your-subdomain>.workers.dev" -ForegroundColor White
 Write-Host "==========================================================" -ForegroundColor Cyan
+
