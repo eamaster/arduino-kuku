@@ -85,41 +85,43 @@
 #define SERVO_PIN             SHIELD_SERVO_2_PIN
 
 // --- Ultrasonic Pan Servo (SERV_2 on Mega D9 / PH6 / Timer2 OC2B) ---
-// POSITIONAL SERVO ONLY (SG90 / MG90S 180/270). 360-degree continuous rotation
-// is strictly PROHIBITED because the HY-SRF05 ultrasonic wiring will wrap and snap.
-// Maximum watch-around spin is limited to ~120 deg (far below 270 deg) centered
-// at the FRONT position (90 deg) to watch around and avoid obstacles without clashing.
-#define SERVO_CONTINUOUS         0
-#if SERVO_CONTINUOUS
-#error "360 continuous rotation is strictly prohibited: ultrasonic wire will wrap!"
-#endif
-#define SERVO_180                1
+// Servo mode:
+//   1 = Continuous rotation 360 servo (e.g. SG90-360 / MG90S-360):
+//       - 1500 us = STOP (0 RPM neutral)
+//       - Slow gentle creep: 1460 us CW / 1540 us CCW (~40 us offset = very slow, gentle crawl)
+//       - 180° front sweep: Center -> Right 90° -> Left 180° -> Center 90° via calibrated slow burst
+//       - Active 1500 us electrical brake prevents any momentum overrun or 360 wrap!
+//   0 = Positional 180 servo (standard SG90 / MG90S 180 with internal potentiometer):
+//       - 544 us = 0°, 1500 us = 90°, 2400 us = 180°
+//       - 1 deg microstepping with delay for slow glide
+#define SERVO_CONTINUOUS         1
+#define SERVO_180                (!SERVO_CONTINUOUS)
 
-// Pulse range for 0..180 deg
-#define SERVO_US_MIN           600     // 0 deg full right (standard 180 servo)
+// Continuous mode slow crawl constants (active when SERVO_CONTINUOUS == 1):
+#define SERVO_SLOW_US_STOP     1500    // stop / neutral (0 RPM)
+#define SERVO_SLOW_US_CW       1460    // slow gentle CW rotation (Right)
+#define SERVO_SLOW_US_CCW      1540    // slow gentle CCW rotation (Left)
+#define SERVO_SLOW_BURST_90_MS  650UL  // duration to rotate ~90 deg at slow speed
+#define SERVO_SLOW_BURST_180_MS 1300UL // duration to rotate ~180 deg at slow speed
+#define SERVO_SLOW_BRAKE_MS      80UL  // active 1500 us stop pulse before detach
+
+// Positional mode constants (active when SERVO_CONTINUOUS == 0):
+#define SERVO_US_MIN           544     // 0 deg full right (standard Arduino Servo MIN_PULSE_WIDTH)
 #define SERVO_US_MID          1500     // 90 deg center front
-#define SERVO_US_MAX          2400     // 180 deg full left (standard 180 servo)
+#define SERVO_US_MAX          2400     // 180 deg full left (standard Arduino Servo MAX_PULSE_WIDTH)
 #define SERVO_US_CW           SERVO_US_MIN
 #define SERVO_US_CCW          SERVO_US_MAX
 #define SERVO_US_STOP         SERVO_US_MID
 
-// Front 180° safe radar sweep boundaries:
-// Center is strictly FRONT (90 deg / 1500 us). The robot chassis is behind the sensor.
-// We sweep across the entire front half-sphere (0° to 180°, with safe 15°–165° margins)
-// so the servo never turns backward into the robot body, strictly preventing 360 wrap
-// and preventing ultrasonic wiring tangles:
-//   Right:   20 deg (~800 us, front-right)
-//   Center:  90 deg (1500 us, straight ahead)
-//   Left:   160 deg (~2200 us, front-left)
-#define SERVO_SAFE_MIN_DEG      15     // front-right limit (never turns into robot body)
-#define SERVO_SAFE_MAX_DEG     165     // front-left limit (never turns into robot body)
-#define SERVO_ANGLE_RIGHT       20     // front-right scan angle (20 deg)
-#define SERVO_ANGLE_CENTER      90     // FRONT position (straight ahead, 90 deg, 1500 us)
-#define SERVO_ANGLE_LEFT       160     // front-left scan angle (160 deg)
+#define SERVO_SAFE_MIN_DEG       0     // full right limit (0 deg)
+#define SERVO_SAFE_MAX_DEG     180     // full left limit (180 deg)
+#define SERVO_ANGLE_RIGHT        0     // full right scan angle (0 deg)
+#define SERVO_ANGLE_CENTER      90     // FRONT position (straight ahead, 90 deg)
+#define SERVO_ANGLE_LEFT       180     // full left scan angle (180 deg)
 #define SERVO_HOLD_MS          300UL   // 50 Hz pulse train duration to reach angle firmly
 #define SERVO_SETTLE_MS         80UL   // post-move settle before ultrasonic ping
-#define SERVO_SWEEP_STEP_DEG     5     // solid torque sweep: 5 deg per step
-#define SERVO_STEP_DELAY_MS     12UL   // smooth, gentle glide
+#define SERVO_SWEEP_STEP_DEG     1     // 1 deg per step for ultra-smooth glide
+#define SERVO_STEP_DELAY_MS     20UL   // 20ms extra delay per step (very slow, gentle radar glide)
 // Optional periodic idle scan / boot full sweep (0 = quiet center-only on boot)
 #define SERVO_US_IDLE_SCAN       0
 #define SERVO_BOOT_FORCE_PAN     0

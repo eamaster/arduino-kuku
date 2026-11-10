@@ -993,6 +993,36 @@ void loop() {
                     Buzzer::reclaimServoPin();
                     nav.forceIdlePan();
                     Serial.println(F("[SERIAL] span done"));
+                } else if (!strncmp(sbuf, "angle ", 6)) {
+                    int deg = atoi(sbuf + 6);
+                    if (deg < 0) deg = 0; if (deg > 180) deg = 180;
+                    Buzzer::reclaimServoPin();
+                    nav.smoothMoveTo((uint8_t)deg, "serial_angle");
+                    Serial.print(F("[SERIAL] servo moved to angle ")); Serial.print(deg);
+                    Serial.print(F(" deg (")); Serial.print(servoAngleToUs((uint8_t)deg));
+                    Serial.println(F(" us)"));
+                } else if (!strncmp(sbuf, "pulse ", 6)) {
+                    int us = atoi(sbuf + 6);
+                    if (us < 400) us = 400; if (us > 2600) us = 2600;
+                    Buzzer::reclaimServoPin();
+                    uint16_t avg = nav.testPulseUs((uint16_t)us, 600);
+                    Serial.print(F("[SERIAL] pulse test us=")); Serial.print(us);
+                    Serial.print(F(" avgMeas=")); Serial.println(avg);
+                } else if (!strncmp(sbuf, "burst ", 6)) {
+                    char dir[8] = {0};
+                    int bms = 650;
+                    int bus = 0;
+                    sscanf(sbuf + 6, "%7s %d %d", dir, &bms, &bus);
+                    bool isCcw = (!strcmp(dir, "ccw") || !strcmp(dir, "left") || !strcmp(dir, "l"));
+                    Buzzer::reclaimServoPin();
+#if SERVO_CONTINUOUS
+                    nav.testBurst(isCcw, (uint16_t)bms, (uint16_t)bus);
+                    Serial.print(F("[SERIAL] burst ")); Serial.print(isCcw ? F("CCW") : F("CW"));
+                    Serial.print(F(" ms=")); Serial.print(bms);
+                    Serial.print(F(" us=")); Serial.println(bus ? bus : (isCcw ? SERVO_SLOW_US_CCW : SERVO_SLOW_US_CW));
+#else
+                    Serial.println(F("[SERIAL] burst is for continuous servo mode"));
+#endif
                 } else if (!strcmp(sbuf, "fwd") || !strcmp(sbuf, "back") || !strcmp(sbuf, "left") ||
                            !strcmp(sbuf, "right") || !strcmp(sbuf, "stop") || !strcmp(sbuf, "scan")) {
                     bool ok = nav.manualAction(sbuf, 0, 0);
@@ -1015,7 +1045,7 @@ void loop() {
                     Serial.println();
 #endif
                 } else {
-                    Serial.println(F("[SERIAL] cmds: robot 1/0|manual|auto|off|nav|mtest|span|center|front|fwd|back|left|right|stop|scan|speed N"));
+                    Serial.println(F("[SERIAL] cmds: robot 1/0|manual|auto|off|nav|mtest|span|center|front|angle N|pulse US|fwd|back|left|right|stop|scan|speed N"));
                 }
             }
             slen = 0;

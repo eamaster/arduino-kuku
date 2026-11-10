@@ -375,16 +375,40 @@ public:
         servoClaimPin(SERVO_PIN);
         servoCmd_ = SERVO_ANGLE_CENTER;
         if (holdMs > 0) {
+#if SERVO_CONTINUOUS
+            emitPhase_(SERVO_SLOW_US_STOP, holdMs, "center_stop");
+#else
             emitPhase_(servoAngleToUs(SERVO_ANGLE_CENTER), holdMs, "center_front");
+#endif
         }
+        digitalWrite(SERVO_PIN, LOW);
     }
 
+    void smoothMoveTo(uint8_t deg, const char* label = "manual_angle") {
+        smoothMoveAngle_(deg, label);
+    }
+
+    uint16_t testPulseUs(uint16_t highUs, uint32_t phaseMs = 500) {
+        servoClaimPin(SERVO_PIN);
+        uint16_t avg = 0;
+        servoRunPhase(SERVO_PIN, highUs, phaseMs, &avg);
+        servoClaimPin(SERVO_PIN);
+        return avg;
+    }
+
+#if SERVO_CONTINUOUS
+    void testBurst(bool ccw, uint16_t burstMs, uint16_t us = 0) {
+        uint16_t pulseUs = us ? us : (ccw ? SERVO_SLOW_US_CCW : SERVO_SLOW_US_CW);
+        continuousSlowBurst_(pulseUs, burstMs, ccw ? "test_ccw" : "test_cw");
+    }
+#endif
+
     void attachForNav() {
-        servoCenter(360);
+        servoCenter(300);
         idleScanNext_ = millis() + SERVO_IDLE_SCAN_MS;
         Serial.print(F("[SERVO] nav attached on SERV_2 (D"));
         Serial.print((int)SERVO_PIN);
-        Serial.println(F(") mode=180_POSITIONAL FRONT=90"));
+        Serial.println(SERVO_CONTINUOUS ? F(") mode=CONTINUOUS_SLOW_180") : F(") mode=180_POSITIONAL FRONT=90"));
     }
 
     void maintainPulses() { servoReclaimTimer2(); }
@@ -748,21 +772,53 @@ private:
         if (SERVO_SETTLE_MS > 0) settleMs_(SERVO_SETTLE_MS);
     }
 
-    void lookAroundScan_(const char* tag) {
-        // 180° front sweep scan: Right -> Left -> Center Front
-        reportProblem(Emotion::THINKING, "RADAR SCAN|180 front sweep|Checking path", 2);
+#if SERVO_CONTINUOUS
+    void continuousSlowBurst_(uint16_t us, uint32_t burstMs, const char* label) {
+#if DEBUG_ENABLED
+        Serial.print(F("[SERVO_SLOW_CONT] burst us=")); Serial.print(us);
+        Serial.print(F(" ms=")); Serial.print(burstMs);
+        Serial.print(F(" label=")); Serial.println(label);
+#endif
+        servoRunPhase(SERVO_PIN, us, burstMs);
+        // Active brake: 1500 us to stop motor momentum dead in its tracks
+        servoRunPhase(SERVO_PIN, SERVO_SLOW_US_STOP, SERVO_SLOW_BRAKE_MS);
+        servoClaimPin(SERVO_PIN); // pin LOW, zero idle current
+        settleMs_(SERVO_SETTLE_MS);
+    }
+#endif
 
-        // 1. Smooth sweep across to Right (e.g. 20 deg)
+    void lookAroundScan_(const char* tag) {
+        reportProblem(Emotion::THINKING, "RADAR SCAN|Slow 180 sweep|Checking path", 2);
+
+#if SERVO_CONTINUOUS
+        // Continuous 360 servo: gentle slow crawl across 180° FOV:
+        // 1. Slow gentle sweep from Center to Right (~90 deg)
+        continuousSlowBurst_(SERVO_SLOW_US_CW, SERVO_SLOW_BURST_90_MS, "slow_R_90");
+        distR_ = pingCm();
+
+        // 2. Slow gentle sweep across front to Left (~180 deg)
+        continuousSlowBurst_(SERVO_SLOW_US_CCW, SERVO_SLOW_BURST_180_MS, "slow_L_180");
+        distL_ = pingCm();
+
+        // 3. Slow gentle sweep back to Center Front (~90 deg)
+        continuousSlowBurst_(SERVO_SLOW_US_CW, SERVO_SLOW_BURST_90_MS, "slow_C_90");
+        distC_ = pingCm();
+
+        servoCmd_ = SERVO_ANGLE_CENTER;
+#else
+        // Positional 180 servo: slow smooth microstepped sweep:
+        // 1. Smooth sweep across to Right (0 deg)
         smoothMoveAngle_(SERVO_ANGLE_RIGHT, "scan_R");
         distR_ = pingCm();
 
-        // 2. Smooth sweep across front to Left (e.g. 160 deg)
+        // 2. Smooth sweep across front to Left (180 deg)
         smoothMoveAngle_(SERVO_ANGLE_LEFT, "scan_L");
         distL_ = pingCm();
 
         // 3. Smooth sweep back to FRONT position (90 deg, straight ahead)
         smoothMoveAngle_(SERVO_ANGLE_CENTER, "scan_front");
         distC_ = pingCm();
+#endif
 
         finishScanLogAndEvt_(tag);
     }
