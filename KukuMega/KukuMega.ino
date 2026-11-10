@@ -624,19 +624,23 @@ void onMqttMessage(char* topic, uint8_t* payload, unsigned int length) {
     }
 #if ROBOT_ENABLED
     if (cmd.type == CmdType::ROBOT) {
+        const bool isStatusAction = (!strcmp(cmd.robotAction, "status"));
         const bool isStatusQuery =
-            (cmd.robotMode < 0 && cmd.robotOn < 0 && !cmd.robotAction[0]);
+            (cmd.robotMode < 0 && cmd.robotOn < 0 && (!cmd.robotAction[0] || isStatusAction));
         // mode takes precedence; on true/false maps to auto/off for compat
+        bool modeChanged = false;
         if (cmd.robotMode >= 0) {
             if (cmd.robotMode == 0) nav.setMode(RobotMode::OFF);
             else if (cmd.robotMode == 1) nav.setMode(RobotMode::AUTO);
             else nav.setMode(RobotMode::MANUAL);
+            modeChanged = true;
         } else if (cmd.robotOn >= 0) {
             nav.setEnabled(cmd.robotOn == 1);
+            modeChanged = true;
         }
         if (cmd.robotSpeed >= 0) nav.setSpeed((uint8_t)cmd.robotSpeed);
         bool actOk = true;
-        if (cmd.robotAction[0]) {
+        if (cmd.robotAction[0] && !isStatusAction) {
             actOk = nav.manualAction(cmd.robotAction,
                              cmd.robotSpeed >= 0 ? (uint8_t)cmd.robotSpeed : 0,
                              cmd.robotMs);
@@ -665,6 +669,9 @@ void onMqttMessage(char* topic, uint8_t* payload, unsigned int length) {
                        cmd.robotAction[0] ? cmd.robotAction : "");
         }
         net.publishEvent(ackBuf);
+        if (modeChanged) {
+            lastTelemetryMs = millis() - (TELEMETRY_INTERVAL_MS - 250UL);
+        }
 #if DEBUG_ENABLED
         Serial.print(F("[ROBOT] mode=")); Serial.print(nav.modeStr());
         Serial.print(F(" en=")); Serial.println(nav.enabled() ? F("1") : F("0"));
@@ -1023,6 +1030,8 @@ void loop() {
 #else
                     Serial.println(F("[SERIAL] burst is for continuous servo mode"));
 #endif
+
+
                 } else if (!strcmp(sbuf, "fwd") || !strcmp(sbuf, "back") || !strcmp(sbuf, "left") ||
                            !strcmp(sbuf, "right") || !strcmp(sbuf, "stop") || !strcmp(sbuf, "scan")) {
                     bool ok = nav.manualAction(sbuf, 0, 0);

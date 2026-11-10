@@ -73,7 +73,7 @@
 #define MOTOR_MIN_PROVE_PWM  200       // minimum OCR value expected during self-test prove
 #define MOTOR_RAMP_MS         40       // snappy ramp-up for immediate torque
 #define MOTOR_RAMP_STEP      128       // PWM steps per ramp tick (full power in ~40ms)
-#define MANUAL_TIMEOUT_MS    30000UL   // manual mode auto-off if idle
+#define MANUAL_TIMEOUT_MS    0UL       // manual mode auto-off timeout (0 = disabled, persists until explicit mode command)
 #define MANUAL_MOVE_MS_DEF   1800UL    // default timed manual burst (post-ACK compensated)
 #define OBS_MQTT_MIN_MS      60000UL   // obstacle MQTT evt at most 1/min
 
@@ -199,7 +199,7 @@
 #define CHIME_ON_FACE     1        // face-change chimes via Buzzer.h
 #define SHOW_TEMP_ON_LCD  1        // small temp readout top-left of the LCD
 #define SENSOR_SAMPLE_MS  2500UL   // LM35 sampling interval
-#define TELEMETRY_INTERVAL_MS 2500UL  // periodic telemetry publish (live sync with Cloudflare)
+#define TELEMETRY_INTERVAL_MS 5000UL  // periodic telemetry publish (live sync with Cloudflare)
 #define TEMP_ALERT_C      35.0     // default alert threshold (runtime: cmd "alert")
 #define TEMP_ALERT_HYST_C 1.0      // re-arm when below TEMP_ALERT_C - hyst
 #define LIGHT_ENABLED     1        // photocell: 5V -> LDR -> A1, 10k A1 -> GND

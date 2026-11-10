@@ -85,7 +85,6 @@ function seedCloudFromLan() {
     console.log(`[LAN-CLOUD] seed ${topic} ${s.slice(0, 80)}`);
     remember('l2c', topic, s);
     cloud.publish(topic, payload, { retain: true, qos: 0 });
-    cloud.publish(topic, payload, { retain: false, qos: 0 });
   });
   setTimeout(() => snap.end(true), 5000);
 }
@@ -114,7 +113,6 @@ lan.on('message', (topic, payload, pkt) => {
   if (seen('c2l', topic, s)) return;
   remember('l2c', topic, s);
   cloud.publish(topic, payload, { retain: Boolean(pkt.retain), qos: 0 });
-  if (pkt.retain) cloud.publish(topic, payload, { retain: false, qos: 0 });
   console.log(`[LAN-CLOUD] ->cloud ${topic} ${s.slice(0, 60)} retain=${Boolean(pkt.retain)}`);
 });
 

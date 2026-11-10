@@ -478,7 +478,7 @@
 
       <div class="btn-group">
         <button id="modeAutoBtn" onclick="setMode('auto')">AUTO NAV</button>
-        <button id="modeManualBtn" class="active-mode" onclick="setMode('manual')">MANUAL</button>
+        <button id="modeManualBtn" onclick="setMode('manual')">MANUAL</button>
         <button id="modeOffBtn" onclick="setMode('off')">POWER OFF</button>
       </div>
 
@@ -670,8 +670,10 @@
       document.getElementById('lastUpdated').textContent = new Date().toLocaleTimeString();
 
       // 1. Status / Mode
-      if (j.mode) {
-        document.getElementById('currentModeText').textContent = j.mode.toUpperCase();
+      if (j.status === 'offline') {
+        document.getElementById('currentModeText').textContent = 'OFFLINE';
+        updateModeButtons(null);
+      } else if (j.mode) {
         updateModeButtons(j.mode);
       }
 
@@ -797,7 +799,11 @@
 
     function sendAction(action) {
       if (action === 'span') isScanning = true;
-      sendCommand({ v: 1, cmd: 'robot', mode: 'manual', action: action });
+      if (action === 'status') {
+        sendCommand({ v: 1, cmd: 'robot', action: 'status' });
+      } else {
+        sendCommand({ v: 1, cmd: 'robot', mode: 'manual', action: action });
+      }
     }
 
     function triggerScan() {
@@ -816,10 +822,13 @@
     }
 
     function updateModeButtons(mode) {
-      document.getElementById('modeAutoBtn').className = (mode === 'auto') ? 'active-mode' : '';
-      document.getElementById('modeManualBtn').className = (mode === 'manual') ? 'active-mode' : '';
-      document.getElementById('modeOffBtn').className = (mode === 'off') ? 'active-mode' : '';
-      document.getElementById('currentModeText').textContent = mode.toUpperCase();
+      const m = mode ? String(mode).toLowerCase() : '';
+      document.getElementById('modeAutoBtn').className = (m === 'auto') ? 'active-mode' : '';
+      document.getElementById('modeManualBtn').className = (m === 'manual') ? 'active-mode' : '';
+      document.getElementById('modeOffBtn').className = (m === 'off') ? 'active-mode' : '';
+      if (m) {
+        document.getElementById('currentModeText').textContent = m.toUpperCase();
+      }
     }
 
     function updateSpeed(val) {

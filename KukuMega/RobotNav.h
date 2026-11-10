@@ -456,6 +456,7 @@ public:
                 touchManual_();
             }
 
+#if MANUAL_TIMEOUT_MS > 0
             if (now - lastManualCmd_ >= MANUAL_TIMEOUT_MS) {
 #if DEBUG_ENABLED
                 Serial.println(F("[NAV] MANUAL timeout -> OFF"));
@@ -463,6 +464,7 @@ public:
                 setMode(RobotMode::OFF);
                 return;
             }
+#endif
 
             if (st_ == NavState::MANUAL_MOVE && manualUntil_ != 0 &&
                 (int32_t)(now - manualUntil_) >= 0) {
