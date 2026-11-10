@@ -99,11 +99,11 @@
 
 // Continuous mode slow crawl constants (active when SERVO_CONTINUOUS == 1):
 #define SERVO_SLOW_US_STOP     1500    // stop / neutral (0 RPM)
-#define SERVO_SLOW_US_CW       1460    // slow gentle CW rotation (Right)
-#define SERVO_SLOW_US_CCW      1540    // slow gentle CCW rotation (Left)
-#define SERVO_SLOW_BURST_90_MS  650UL  // duration to rotate ~90 deg at slow speed
-#define SERVO_SLOW_BURST_180_MS 1300UL // duration to rotate ~180 deg at slow speed
-#define SERVO_SLOW_BRAKE_MS      80UL  // active 1500 us stop pulse before detach
+#define SERVO_SLOW_US_CW       1250    // slow gentle CW rotation (Right)
+#define SERVO_SLOW_US_CCW      1750    // slow gentle CCW rotation (Left)
+#define SERVO_SLOW_BURST_90_MS  600UL  // duration to rotate ~90 deg at slow speed
+#define SERVO_SLOW_BURST_180_MS 1200UL // duration to rotate ~180 deg at slow speed
+#define SERVO_SLOW_BRAKE_MS     100UL  // active 1500 us electrical brake before detach
 
 // Positional mode constants (active when SERVO_CONTINUOUS == 0):
 #define SERVO_US_MIN           544     // 0 deg full right (standard Arduino Servo MIN_PULSE_WIDTH)
@@ -121,7 +121,7 @@
 #define SERVO_HOLD_MS          300UL   // 50 Hz pulse train duration to reach angle firmly
 #define SERVO_SETTLE_MS         80UL   // post-move settle before ultrasonic ping
 #define SERVO_SWEEP_STEP_DEG     1     // 1 deg per step for ultra-smooth glide
-#define SERVO_STEP_DELAY_MS     20UL   // 20ms extra delay per step (very slow, gentle radar glide)
+#define SERVO_STEP_DELAY_MS      0UL   // 0ms delay: maintain 50 Hz frame timing without frame starvation
 // Optional periodic idle scan / boot full sweep (0 = quiet center-only on boot)
 #define SERVO_US_IDLE_SCAN       0
 #define SERVO_BOOT_FORCE_PAN     0

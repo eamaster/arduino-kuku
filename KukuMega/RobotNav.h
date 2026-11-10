@@ -93,6 +93,15 @@ public:
         }
     }
 
+    void showNotice(Emotion em, const char* bubbleText, uint16_t secs = 2) {
+        if (display_) {
+            display_->say(bubbleText, secs);
+        }
+        if (state_) {
+            state_->applyEmotion(em, secs);
+        }
+    }
+
     void setEnabled(bool on) {
         setMode(on ? RobotMode::AUTO : RobotMode::OFF);
     }
@@ -192,7 +201,7 @@ public:
             manualUntil_ = 0;
             pendingManualMs_ = 0;
             servoCenter(360);
-            reportProblem(Emotion::HAPPY, "SERVO CENTER|Front 90 deg", 2);
+            showNotice(Emotion::HAPPY, "SERVO CENTER|Front 90 deg", 2);
             queueManualEvt_("center", true);
             return true;
         }
@@ -790,7 +799,7 @@ private:
 #endif
 
     void lookAroundScan_(const char* tag) {
-        reportProblem(Emotion::THINKING, "RADAR SCAN|Slow 180 sweep|Checking path", 2);
+        showNotice(Emotion::THINKING, "RADAR SCAN|Slow 180 sweep|Checking path", 2);
 
 #if SERVO_CONTINUOUS
         // Continuous 360 servo: gentle slow crawl across 180° FOV:
