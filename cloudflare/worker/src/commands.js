@@ -20,7 +20,7 @@ export const HELP_TEXT =
   "• `stop` or `/stop` — Stop motors immediately\n\n" +
   "🔹 *Ultrasonic Servo:*\n" +
   "• `center` or `/center` — Lock US servo forward (90°)\n" +
-  "• `span` or `scan` or `/scan` — Slow smooth front radar sweep (45°–135°, front 90°)\n\n" +
+  "• `span` or `scan` or `/scan` — 180° smooth front radar sweep (scan right, left, front)\n\n" +
   "🔹 *Expressions & Speech:*\n" +
   "• `say <text>` — Show speech bubble on Nokia 5110 LCD\n" +
   "• `happy`, `sad`, `thinking`, `angry`, `surprised`, `sleeping`, `neutral` — Set face emotion\n\n" +
@@ -180,11 +180,11 @@ export function resolveCommand(text) {
     };
   }
 
-  // 12. Servo: Scan / Span (45 deg to 135 deg)
+  // 12. Servo: Scan / Span (180 deg front sweep)
   if (s === "span" || s === "scan" || s === "sweep" || s === "pan" || s === "look around") {
     return {
       payload: { v: 1, cmd: "robot", mode: "manual", action: "span" },
-      replyText: "📡 Initiating slow radar sweep (45° right to 135° left, front 90°)"
+      replyText: "📡 Initiating 180° front radar sweep (scan right, left, front)"
     };
   }
 

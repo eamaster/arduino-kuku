@@ -96,31 +96,30 @@
 #define SERVO_180                1
 
 // Pulse range for 0..180 deg
-#define SERVO_US_MIN          1000     // nominal 0 deg
+#define SERVO_US_MIN           600     // 0 deg full right (standard 180 servo)
 #define SERVO_US_MID          1500     // 90 deg center front
-#define SERVO_US_MAX          2000     // nominal 180 deg
+#define SERVO_US_MAX          2400     // 180 deg full left (standard 180 servo)
 #define SERVO_US_CW           SERVO_US_MIN
 #define SERVO_US_CCW          SERVO_US_MAX
 #define SERVO_US_STOP         SERVO_US_MID
 
-// Front-only safe radar sweep boundaries:
+// Front 180° safe radar sweep boundaries:
 // Center is strictly FRONT (90 deg / 1500 us). The robot chassis is behind the sensor.
-// To strictly prevent turning towards the body (which pings the chassis at 4-5cm and
-// causes false obstacle alerts) and to prevent twisting/disconnecting the ultrasonic wires,
-// the watch-around sweep is restricted to a safe front quadrant (+-45 deg from center):
-//   Right:  45 deg (1250 us, front-right)
-//   Center: 90 deg (1500 us, straight ahead)
-//   Left:  135 deg (1750 us, front-left)
-// Peak-to-peak rotation is only 90 deg, keeping wiring completely safe from tangling.
-#define SERVO_SAFE_MIN_DEG      45     // front-right limit (never turns into robot body)
-#define SERVO_SAFE_MAX_DEG     135     // front-left limit (never turns into robot body)
-#define SERVO_ANGLE_RIGHT       45     // front-right scan angle (45 deg)
+// We sweep across the entire front half-sphere (0° to 180°, with safe 15°–165° margins)
+// so the servo never turns backward into the robot body, strictly preventing 360 wrap
+// and preventing ultrasonic wiring tangles:
+//   Right:   20 deg (~800 us, front-right)
+//   Center:  90 deg (1500 us, straight ahead)
+//   Left:   160 deg (~2200 us, front-left)
+#define SERVO_SAFE_MIN_DEG      15     // front-right limit (never turns into robot body)
+#define SERVO_SAFE_MAX_DEG     165     // front-left limit (never turns into robot body)
+#define SERVO_ANGLE_RIGHT       20     // front-right scan angle (20 deg)
 #define SERVO_ANGLE_CENTER      90     // FRONT position (straight ahead, 90 deg, 1500 us)
-#define SERVO_ANGLE_LEFT       135     // front-left scan angle (135 deg)
-#define SERVO_HOLD_MS          360UL   // 50 Hz pulse train duration to reach angle, then LOW
-#define SERVO_SETTLE_MS        100UL   // post-move settle before ultrasonic ping
-#define SERVO_SWEEP_STEP_DEG     1     // ultra-smooth, gentle radar sweep: 1 deg per step
-#define SERVO_STEP_DELAY_MS     10UL   // 10ms extra delay per step (~33 deg/sec gentle radar glide)
+#define SERVO_ANGLE_LEFT       160     // front-left scan angle (160 deg)
+#define SERVO_HOLD_MS          300UL   // 50 Hz pulse train duration to reach angle firmly
+#define SERVO_SETTLE_MS         80UL   // post-move settle before ultrasonic ping
+#define SERVO_SWEEP_STEP_DEG     5     // solid torque sweep: 5 deg per step
+#define SERVO_STEP_DELAY_MS     12UL   // smooth, gentle glide
 // Optional periodic idle scan / boot full sweep (0 = quiet center-only on boot)
 #define SERVO_US_IDLE_SCAN       0
 #define SERVO_BOOT_FORCE_PAN     0
@@ -197,8 +196,8 @@
 #define BUZZER_ENABLED    1        // 1 = Buzzer.h on D22 (DFPlayer removed)
 #define CHIME_ON_FACE     1        // face-change chimes via Buzzer.h
 #define SHOW_TEMP_ON_LCD  1        // small temp readout top-left of the LCD
-#define SENSOR_SAMPLE_MS  5000UL   // LM35 sampling interval
-#define TELEMETRY_INTERVAL_MS 60000UL  // periodic telemetry publish
+#define SENSOR_SAMPLE_MS  2500UL   // LM35 sampling interval
+#define TELEMETRY_INTERVAL_MS 2500UL  // periodic telemetry publish (live sync with Cloudflare)
 #define TEMP_ALERT_C      35.0     // default alert threshold (runtime: cmd "alert")
 #define TEMP_ALERT_HYST_C 1.0      // re-arm when below TEMP_ALERT_C - hyst
 #define LIGHT_ENABLED     1        // photocell: 5V -> LDR -> A1, 10k A1 -> GND

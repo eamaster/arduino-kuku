@@ -4,6 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
   <title>Kuku Robot — Cloudflare Live Monitor & Controller</title>
+  <link rel="icon" href="data:,">
   <!-- MQTT.js over WebSocket -->
   <script src="https://unpkg.com/mqtt/dist/mqtt.min.js"></script>
   <style>
@@ -415,7 +416,7 @@
     <!-- 1. Radar Sweep Display -->
     <div class="card">
       <div class="card-title">
-        <span>📡 Ultrasonic Radar Sweep (45° – 135°)</span>
+        <span>📡 Ultrasonic Radar Sweep (0° – 180°)</span>
         <button class="settings-btn" style="padding:4px 10px;" onclick="triggerScan()">Scan Now</button>
       </div>
 
@@ -425,7 +426,7 @@
 
       <div class="radar-readouts">
         <div class="box">
-          Left (135°)
+          Left (160°)
           <span id="readoutLeft">-- cm</span>
         </div>
         <div class="box">
@@ -433,7 +434,7 @@
           <span id="readoutCenter">-- cm</span>
         </div>
         <div class="box">
-          Right (45°)
+          Right (20°)
           <span id="readoutRight">-- cm</span>
         </div>
       </div>
@@ -578,6 +579,20 @@
   </footer>
 
   <script>
+    // Intercept benign browser extension messaging port disconnects
+    window.addEventListener('unhandledrejection', (e) => {
+      const msg = e.reason?.message || String(e.reason || '');
+      if (msg.includes('Receiving end does not exist') || msg.includes('Could not establish connection')) {
+        e.preventDefault();
+      }
+    });
+    window.addEventListener('error', (e) => {
+      const msg = e.message || '';
+      if (msg.includes('Receiving end does not exist') || msg.includes('Could not establish connection')) {
+        e.preventDefault();
+      }
+    });
+
     // Configuration defaults with localStorage persistence
     const config = {
       deviceId: localStorage.getItem('kuku_deviceId') || 'kuku-hbi1pql3a2a84p2k',
@@ -660,11 +675,13 @@
         updateModeButtons(j.mode);
       }
 
-      // 2. Events: Scan / Obstacle / Cliff
-      if (j.cmd === 'robot' && j.evt === 'scan') {
-        distLeft = j.l || 0;
-        distCenter = j.c || 0;
-        distRight = j.r || 0;
+      // 2. Ultrasonic Radar Sweep & Obstacles
+      const isScanEvt = (j.cmd === 'robot' && (j.evt === 'scan' || j.action === 'span' || j.action === 'scan')) ||
+                        (j.l != null && j.c != null && j.r != null);
+      if (isScanEvt) {
+        if (j.l != null) distLeft = j.l;
+        if (j.c != null) distCenter = j.c;
+        if (j.r != null) distRight = j.r;
         document.getElementById('readoutLeft').textContent = distLeft + ' cm';
         document.getElementById('readoutCenter').textContent = distCenter + ' cm';
         document.getElementById('readoutRight').textContent = distRight + ' cm';
@@ -672,15 +689,25 @@
         drawRadar();
       }
 
-      if (j.cmd === 'robot' && j.evt === 'obstacle') {
-        distCenter = j.cm || 0;
-        document.getElementById('metricDist').textContent = distCenter;
-        document.getElementById('readoutCenter').textContent = distCenter + ' cm';
+      // Single obstacle distance from telemetry / ping
+      const obstacleCm = (j.cm != null) ? j.cm : ((j.dist != null) ? j.dist : null);
+      if (obstacleCm != null && !isScanEvt) {
+        distCenter = obstacleCm;
+        document.getElementById('metricDist').textContent = obstacleCm;
+        document.getElementById('readoutCenter').textContent = obstacleCm + ' cm';
         drawRadar();
       }
 
-      if (j.evt === 'cliff' || j.hole != null) {
-        const isHole = Boolean(j.hole || j.ir);
+      // 3. Ground / Hole / Downward IR (D23)
+      if (j.hole != null || j.ir != null) {
+        let isHole = false;
+        if (typeof j.ir === 'object' && j.ir !== null) {
+          isHole = (j.ir.near === 0);
+        } else if (j.hole != null) {
+          isHole = Boolean(j.hole);
+        } else if (typeof j.ir === 'number') {
+          isHole = (j.ir !== 0);
+        }
         const irPill = document.getElementById('metricIrPill');
         if (isHole) {
           irPill.className = 'status-pill pill-danger';
@@ -691,29 +718,47 @@
         }
       }
 
-      // 3. Telemetry Snapshot
-      if (j.tempC != null) {
-        document.getElementById('metricTemp').textContent = j.tempC.toFixed(1);
-        document.getElementById('lcdTemp').textContent = 'T:' + j.tempC.toFixed(0) + '°C';
-      }
-      if (j.light != null) {
-        document.getElementById('metricLight').textContent = j.light;
-        document.getElementById('lcdLight').textContent = 'L:' + j.light + '%';
-      }
-      if (j.ir != null) {
-        const irSafe = j.ir === 0;
-        const irPill = document.getElementById('metricIrPill');
-        irPill.className = irSafe ? 'status-pill pill-safe' : 'status-pill pill-danger';
-        irPill.textContent = irSafe ? 'GROUND SAFE' : 'HOLE DETECTED!';
-      }
+      // 4. TCRT Cliff Sensor (D28)
       if (j.cliff != null) {
-        const tcrtSafe = j.cliff === 0;
+        const isCliff = Boolean(j.cliff);
         const tcrtPill = document.getElementById('metricTcrtPill');
-        tcrtPill.className = tcrtSafe ? 'status-pill pill-safe' : 'status-pill pill-danger';
-        tcrtPill.textContent = tcrtSafe ? 'GROUND SAFE' : 'EDGE CLIFF!';
+        if (isCliff) {
+          tcrtPill.className = 'status-pill pill-danger';
+          tcrtPill.textContent = 'EDGE CLIFF!';
+        } else {
+          tcrtPill.className = 'status-pill pill-safe';
+          tcrtPill.textContent = 'GROUND SAFE';
+        }
       }
 
-      // 4. Face & Speech
+      // 5. Ambient Temp
+      if (j.tempC != null) {
+        const tVal = Number(j.tempC);
+        document.getElementById('metricTemp').textContent = isNaN(tVal) ? j.tempC : tVal.toFixed(1);
+        document.getElementById('lcdTemp').textContent = 'T:' + (isNaN(tVal) ? j.tempC : tVal.toFixed(0)) + '°C';
+      }
+
+      // 6. Ambient Light
+      const lightVal = (j.light != null) ? j.light : ((j.lightPct != null) ? j.lightPct : null);
+      if (lightVal != null) {
+        document.getElementById('metricLight').textContent = lightVal;
+        document.getElementById('lcdLight').textContent = 'L:' + lightVal + '%';
+      }
+
+      // 7. Motor Speed (PWM)
+      const pwmVal = (j.pwm != null) ? j.pwm : ((j.spd != null) ? j.spd : ((j.speed != null) ? j.speed : null));
+      if (pwmVal != null) {
+        document.getElementById('metricPwm').textContent = `${pwmVal} / 255`;
+        document.getElementById('speedSlider').value = pwmVal;
+        document.getElementById('speedVal').textContent = pwmVal;
+      }
+
+      // 8. Robot State
+      if (j.st != null) {
+        document.getElementById('lcdState').textContent = 'ST:' + j.st;
+      }
+
+      // 9. Face & Speech
       if (j.emotion && EMOTION_FACES[j.emotion]) {
         document.getElementById('lcdFace').textContent = EMOTION_FACES[j.emotion];
       }
@@ -827,41 +872,41 @@
       ctx.clearRect(0, 0, w, h);
 
       const cx = w / 2;
-      const cy = h - 15;
-      const maxR = Math.min(cx - 20, cy - 20);
+      const cy = h - 22;
+      const maxR = Math.min(cx - 28, cy - 20);
 
-      // 1. Radar background semi-circle
+      // 1. Radar background semi-circle (Deep teal matching Kuku radar design)
       ctx.beginPath();
       ctx.arc(cx, cy, maxR, Math.PI, 0, false);
-      ctx.fillStyle = '#00282e';
+      ctx.fillStyle = '#004c54';
       ctx.fill();
+      ctx.strokeStyle = '#00a896';
+      ctx.lineWidth = 2;
+      ctx.stroke();
 
-      // 2. Safe FOV cone (45 deg to 135 deg) highlight
-      ctx.beginPath();
-      ctx.moveTo(cx, cy);
-      // Math: 0 deg = right (0 rad), 90 deg = top (PI/2 rad), 180 deg = left (PI rad)
-      const rad45 = Math.PI - (45 * Math.PI / 180);  // 135 deg in canvas coords
-      const rad135 = Math.PI - (135 * Math.PI / 180); // 45 deg in canvas coords
-      ctx.arc(cx, cy, maxR, rad135, rad45, false);
-      ctx.closePath();
-      ctx.fillStyle = 'rgba(0, 180, 216, 0.08)';
-      ctx.fill();
-
-      // 3. Range Rings (25, 50, 75, 100 cm)
-      ctx.strokeStyle = '#00838f';
-      ctx.lineWidth = 1.5;
+      // 2. Range Rings (25, 50, 75, 100 cm)
       const rings = [0.25, 0.5, 0.75, 1.0];
-      rings.forEach(frac => {
+      ctx.lineWidth = 1;
+      rings.forEach((frac, idx) => {
         ctx.beginPath();
         ctx.arc(cx, cy, maxR * frac, Math.PI, 0, false);
+        ctx.strokeStyle = idx === 3 ? '#00b4d8' : 'rgba(0, 210, 211, 0.4)';
         ctx.stroke();
 
-        ctx.fillStyle = '#4dd0e1';
-        ctx.font = '11px sans-serif';
-        ctx.fillText(Math.round(frac * 100) + 'cm', cx + 6, cy - (maxR * frac) + 4);
+        // Baseline distance markings along the bottom horizontal axis (0, 25, 50, 75, 100)
+        ctx.fillStyle = '#e2e8f0';
+        ctx.font = 'bold 11px monospace';
+        ctx.textAlign = 'center';
+        const dX = cx + (maxR * frac);
+        ctx.fillText(Math.round(frac * 100), dX, cy + 16);
       });
+      // Origin label 0
+      ctx.fillStyle = '#e2e8f0';
+      ctx.font = 'bold 11px monospace';
+      ctx.textAlign = 'center';
+      ctx.fillText('0', cx, cy + 16);
 
-      // 4. Radial Rays (0°, 20°, 40°, 60°, 80°, 100°, 120°, 140°, 160°, 180°)
+      // 3. Radial Rays (0°, 20°, 40°, 45°, 60°, 80°, 90°, 100°, 120°, 135°, 140°, 160°, 180°)
       const angles = [0, 20, 40, 45, 60, 80, 90, 100, 120, 135, 140, 160, 180];
       angles.forEach(deg => {
         const rad = Math.PI - (deg * Math.PI / 180);
@@ -871,31 +916,31 @@
         ctx.beginPath();
         ctx.moveTo(cx, cy);
         ctx.lineTo(x, y);
-        ctx.strokeStyle = (deg === 45 || deg === 135) ? 'rgba(255, 193, 7, 0.5)' : 'rgba(0, 131, 143, 0.4)';
-        ctx.lineWidth = (deg === 90) ? 2 : 1;
+        ctx.strokeStyle = (deg === 90) ? '#00e5ff' : ((deg === 45 || deg === 135) ? 'rgba(0, 210, 211, 0.2)' : 'rgba(0, 210, 211, 0.35)');
+        ctx.lineWidth = (deg === 90) ? 1.8 : 0.8;
         ctx.stroke();
 
-        // Label
+        // Angle label outside the perimeter arc
         if (deg % 20 === 0 || deg === 90) {
-          const lx = cx + (maxR + 12) * Math.cos(rad);
-          const ly = cy - (maxR + 12) * Math.sin(rad);
-          ctx.fillStyle = '#80deea';
-          ctx.font = '10px monospace';
+          const lx = cx + (maxR + 14) * Math.cos(rad);
+          const ly = cy - (maxR + 14) * Math.sin(rad);
+          ctx.fillStyle = (deg === 90) ? '#00e5ff' : '#80deea';
+          ctx.font = (deg === 90 || deg === 0 || deg === 180) ? 'bold 11px monospace' : '10px monospace';
           ctx.textAlign = 'center';
           ctx.fillText(deg + '°', lx, ly);
         }
       });
 
-      // 5. Origin dot
+      // 4. Origin semi-circle dot
       ctx.beginPath();
-      ctx.arc(cx, cy, 5, 0, Math.PI * 2);
+      ctx.arc(cx, cy, 7, 0, Math.PI * 2);
       ctx.fillStyle = '#ffffff';
       ctx.fill();
 
-      // 6. Draw obstacle blips (Left 135°, Center 90°, Right 45°)
-      plotBlip(ctx, cx, cy, maxR, 135, distLeft);
+      // 5. Draw obstacle blips (Left 160°, Center 90°, Right 20°)
+      plotBlip(ctx, cx, cy, maxR, 160, distLeft);
       plotBlip(ctx, cx, cy, maxR, 90, distCenter);
-      plotBlip(ctx, cx, cy, maxR, 45, distRight);
+      plotBlip(ctx, cx, cy, maxR, 20, distRight);
     }
 
     function plotBlip(ctx, cx, cy, maxR, deg, cm) {
@@ -909,15 +954,17 @@
       // Glowing obstacle blip
       ctx.beginPath();
       ctx.arc(x, y, 7, 0, Math.PI * 2);
-      ctx.fillStyle = cm < 28 ? '#ef4444' : '#10b981';
-      ctx.shadowColor = cm < 28 ? '#ef4444' : '#10b981';
-      ctx.shadowBlur = 10;
+      const isWarn = cm < 28;
+      ctx.fillStyle = isWarn ? '#ef4444' : '#ffffff';
+      ctx.shadowColor = isWarn ? '#ef4444' : '#00e5ff';
+      ctx.shadowBlur = 12;
       ctx.fill();
       ctx.shadowBlur = 0;
 
       // Distance tag
       ctx.fillStyle = '#ffffff';
-      ctx.font = 'bold 11px sans-serif';
+      ctx.font = 'bold 11px monospace';
+      ctx.textAlign = 'center';
       ctx.fillText(cm + 'cm', x, y - 10);
     }
 

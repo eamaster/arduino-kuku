@@ -384,7 +384,11 @@ static void doWifiScan(const char* reqId) {
 }
 
 // Drop the bridge's duplicate deliveries: same payload within CMD_DEDUPE_MS.
+// Manual movement, drive actions and mode switches are NEVER dropped so response is instantaneous!
 static bool isDuplicateCmd(const uint8_t* p, unsigned int n) {
+    if (strstr((const char*)p, "\"action\"") || strstr((const char*)p, "\"mode\"")) {
+        return false;
+    }
     static uint16_t lastCrc = 0; static uint16_t lastLen = 0; static uint32_t lastMs = 0;
     uint16_t crc = 0xFFFF;
     for (unsigned int i = 0; i < n; i++) {
@@ -416,17 +420,24 @@ static void saveSettings() {          // byte-compare writes: no-op if unchanged
     settingsSave(s);
 }
 
-// Publish {"v":1,"id":"<DEVICE_ID>","tempC":31.7} (retained) on telemetry topic.
+// Publish {"v":1,"id":"<DEVICE_ID>","tempC":31.7,...} (retained) on telemetry topic.
 static void publishTelemetry() {
     char t[10];
     temp.format(t, sizeof(t));
-    char buf[200];
+    char buf[230];
     int n = snprintf_P(buf, sizeof(buf),
-               PSTR("{\"v\":1,\"id\":\"%s\",\"tempC\":%s,\"lightPct\":%u,\"lightRaw\":%u"),
-               DEVICE_ID, t, temp.lightPct(), temp.lightRaw());
-#if IR_ENABLED
-    n += snprintf_P(buf + n, sizeof(buf) - n, PSTR(",\"ir\":{\"on\":%u,\"near\":%u,\"str\":%u,\"base\":%u,\"sat\":%u,\"amb\":%u,\"cnt\":%u}"),
-                    IR_ON_V, ir.near() ? 1 : 0, ir.strength(), ir.baseline(), ir.saturated() ? 1 : 0, ir.ambientSweeps(), ir.nearCount());
+               PSTR("{\"v\":1,\"id\":\"%s\",\"tempC\":%s,\"lightPct\":%u,\"light\":%u,\"lightRaw\":%u"),
+               DEVICE_ID, t, temp.lightPct(), temp.lightPct(), temp.lightRaw());
+#if ROBOT_ENABLED
+    n += snprintf_P(buf + n, sizeof(buf) - n,
+               PSTR(",\"cm\":%u,\"dist\":%u,\"l\":%u,\"c\":%u,\"r\":%u,\"mode\":\"%s\",\"st\":\"%c\",\"ir\":%u,\"cliff\":%u,\"hole\":%u,\"pwm\":%u"),
+               (unsigned)nav.distCm(), (unsigned)nav.distCm(),
+               (unsigned)nav.leftCm(), (unsigned)nav.centerCm(), (unsigned)nav.rightCm(),
+               nav.modeStr(), nav.stateChar(),
+               nav.isHoleOrSpaceAtBottom() ? 1 : 0,
+               nav.tcrtRawCliff() ? 1 : 0,
+               nav.isHoleOrSpaceAtBottom() ? 1 : 0,
+               (unsigned)nav.motors().speed());
 #endif
     snprintf_P(buf + n, sizeof(buf) - n, PSTR("}"));
     net.publishTelemetry(buf);
@@ -637,7 +648,7 @@ void onMqttMessage(char* topic, uint8_t* payload, unsigned int length) {
         char ackBuf[200];
         if (hasScan) {
             snprintf_P(ackBuf, sizeof(ackBuf),
-                       PSTR("{\"v\":1,\"id\":\"%s\",\"ok\":%S,\"cmd\":\"robot\",\"on\":%S,\"mode\":\"%s\",\"st\":\"%c\",\"cm\":%u,\"l\":%u,\"c\":%u,\"r\":%u,\"action\":\"%s\"}"),
+                       PSTR("{\"v\":1,\"id\":\"%s\",\"ok\":%S,\"cmd\":\"robot\",\"evt\":\"scan\",\"on\":%S,\"mode\":\"%s\",\"st\":\"%c\",\"cm\":%u,\"l\":%u,\"c\":%u,\"r\":%u,\"action\":\"%s\"}"),
                        cmd.id, actOk ? PSTR("true") : PSTR("false"),
                        nav.enabled() ? PSTR("true") : PSTR("false"),
                        nav.modeStr(), nav.stateChar(), (unsigned)nav.distCm(),

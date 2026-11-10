@@ -244,10 +244,10 @@ Careful timer partitioning prevents motor PWM, buzzer tones, servo pulses, and `
 
 | Topic | Direction (MCU) | QoS | Retained | Cadence & Purpose |
 | :--- | :--- | :---: | :---: | :--- |
-| `kuku/<DEVICE_ID>/command` | **Subscribe** | `0` | **No** (`false`) | Inbound JSON commands (`<= 160` bytes, `v: 1`, CRC-16 deduplicated over `3000 ms`). |
+| `kuku/<DEVICE_ID>/command` | **Subscribe** | `0` | **No** (`false`) | Inbound JSON commands (`<= 160` bytes, `v: 1`, CRC-16 deduplicated over `3000 ms`; manual actions & modes bypass deduplication for zero latency). |
 | `kuku/<DEVICE_ID>/status` | **Publish** (+ LWT) | `0` | **Yes** (`true`) | Online birth message & broker Last Will (`"online"` / `"offline"`). |
 | `kuku/<DEVICE_ID>/event` | **Publish** | `0` | **No** (`false`) | Command ACKs, boot self-test result, robot mode/cliff/obstacle/scan events, temp alerts, light transitions, `wifiscan` chunks. |
-| `kuku/<DEVICE_ID>/telemetry` | **Publish** | `0` | **Yes** (`true`) | Periodic sensor snapshot every `60 s` (and on `cmd:"temp"`): `tempC`, `lightPct`, `lightRaw`, `ir` stats. |
+| `kuku/<DEVICE_ID>/telemetry` | **Publish** | `0` | **Yes** (`true`) | Real-time live sensor streaming every `2.5 s` (and on `cmd:"temp"`): `tempC`, `lightPct`, `cm`, `l`, `c`, `r`, `ir`, `cliff`, `hole`, `pwm`. |
 | `kuku/<DEVICE_ID>/health` | **Publish** | `0` | `ready`/`reconnected`: **Yes**<br/>`hb`/`module`/`health`: **No** | Boot `ready` / `reconnected` full report, `5 min` `hb` heartbeats, debounced `module` up/down alerts, and `cmd:"health"` replies. |
 
 ---
@@ -346,9 +346,9 @@ Runs `AT+CWLAP` while keeping MQTT TCP open (~8–12 s) and publishes chunked AP
 ```
 *(Broker publishes `{"v":1,"id":"mega1280-kuku-01","status":"offline"}` automatically on ungraceful disconnect via MQTT Last Will.)*
 
-#### `kuku/<DEVICE_ID>/telemetry` (Retained, every 60 s)
+#### `kuku/<DEVICE_ID>/telemetry` (Retained, live every 2.5 s)
 ```json
-{"v":1,"id":"mega1280-kuku-01","tempC":27.4,"lightPct":62,"lightRaw":634,"ir":{"on":1,"near":1,"str":6,"base":0,"sat":0,"amb":0,"cnt":1}}
+{"v":1,"id":"mega1280-kuku-01","tempC":27.4,"lightPct":62,"light":62,"lightRaw":634,"cm":48,"dist":48,"l":96,"c":114,"r":6,"mode":"manual","st":"I","ir":1,"cliff":1,"hole":0,"pwm":255}
 ```
 
 #### `kuku/<DEVICE_ID>/health` (`ready` / `reconnected` Retained; `hb` / `health` / `module` Non-Retained)
@@ -417,9 +417,9 @@ flowchart LR
    - Zero external npm dependencies: uses standard Web APIs (`WebSocket`, `TextEncoder`, `Uint8Array`).
    - Also provides a public REST API (`POST /api/command`, `GET /api/health`).
 2. **Cloudflare Pages (`cloudflare/dashboard/`)**:
-   - Real-time HTML5 web dashboard with a $180^\circ$ radar canvas visualizer highlighting Kuku's safe scan FOV ($45^\circ \to 135^\circ$).
-   - Touchscreen/mouse D-Pad (`FWD`, `BACK`, `LEFT`, `RIGHT`, `STOP`) + keyboard hotkeys (WASD / Arrows / Spacebar).
-   - Live sensor cards: Ultrasonic obstacle distance (`cm`), Ground IR (`HW-201` D23 safe vs hole), Cliff (`TCRT5000` D28 safe vs edge), Temperature (`LM35` °C), Ambient Light (`LDR` %), and active motor PWM.
+   - Real-time HTML5 web dashboard with a custom $180^\circ$ radar canvas visualizer styled with a deep teal (`#004c54`) semicircle backdrop, radial angular rays at $20^\circ$ increments ($0^\circ, 20^\circ, 40^\circ, \dots, 180^\circ$), concentric range rings (25, 50, 75, 100 cm), and glowing obstacle detection blips.
+   - Zero-latency touchscreen/mouse D-Pad (`FWD`, `BACK`, `LEFT`, `RIGHT`, `STOP`) + keyboard hotkeys (WASD / Arrows / Spacebar) with instant duplicate bypass for immediate physical response.
+   - Live streaming sensor telemetry (synchronized every 2.5 s): Ultrasonic obstacle distance (`cm`), Front Sweep distances (`L`, `C`, `R`), Ground IR (`HW-201` D23 safe vs hole), Cliff (`TCRT5000` D28 safe vs edge), Temperature (`LM35` °C), Ambient Light (`LDR` %), and active motor PWM.
    - Virtual Nokia 5110 LCD display mirroring the robot's animated facial expressions and word-wrapped speech bubbles.
 
 ### Quick Cloudflare Deployment

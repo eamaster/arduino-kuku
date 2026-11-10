@@ -402,6 +402,8 @@ public:
         return false;
     }
 
+    bool tcrtRawCliff() const { return tcrtRawCliff_(); }
+
     void loop() {
         servoReclaimTimer2();
         motors_.tickRamp();
@@ -693,6 +695,7 @@ private:
     static void settleMs_(uint32_t ms) {
         uint32_t t0 = millis();
         while ((uint32_t)(millis() - t0) < ms) {
+            kukuFeed();
             SERVO_IDLE_HOOK();
         }
     }
@@ -736,8 +739,8 @@ private:
             settleMs_(SERVO_STEP_DELAY_MS);
 #endif
         }
-        // Emit 4 holding frames at target angle to firmly settle
-        for (uint8_t i = 0; i < 4; i++) {
+        // Emit 8 holding frames (160ms) at target angle to firmly settle
+        for (uint8_t i = 0; i < 8; i++) {
             servoPulseFrame(SERVO_PIN, servoAngleToUs(targetDeg));
         }
         servoClaimPin(SERVO_PIN); // pull pin LOW so idle servo draws zero current
@@ -746,18 +749,18 @@ private:
     }
 
     void lookAroundScan_(const char* tag) {
-        // Slow smooth front sweep scan (SERVO_ANGLE_LEFT to SERVO_ANGLE_RIGHT, front center SERVO_ANGLE_CENTER)
-        reportProblem(Emotion::THINKING, "SCANNING FRONT|Slow sweep|Checking path", 2);
+        // 180° front sweep scan: Right -> Left -> Center Front
+        reportProblem(Emotion::THINKING, "RADAR SCAN|180 front sweep|Checking path", 2);
 
-        // 1. Slow smooth sweep to Left (e.g. 135 deg)
-        smoothMoveAngle_(SERVO_ANGLE_LEFT, "scan_L");
-        distL_ = pingCm();
-
-        // 2. Slow smooth sweep across to Right (e.g. 45 deg)
+        // 1. Smooth sweep across to Right (e.g. 20 deg)
         smoothMoveAngle_(SERVO_ANGLE_RIGHT, "scan_R");
         distR_ = pingCm();
 
-        // 3. Slow smooth sweep back to FRONT position (90 deg, straight ahead)
+        // 2. Smooth sweep across front to Left (e.g. 160 deg)
+        smoothMoveAngle_(SERVO_ANGLE_LEFT, "scan_L");
+        distL_ = pingCm();
+
+        // 3. Smooth sweep back to FRONT position (90 deg, straight ahead)
         smoothMoveAngle_(SERVO_ANGLE_CENTER, "scan_front");
         distC_ = pingCm();
 
