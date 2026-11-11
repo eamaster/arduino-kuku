@@ -385,7 +385,7 @@ public:
         servoCmd_ = SERVO_ANGLE_CENTER;
         if (holdMs > 0) {
 #if SERVO_CONTINUOUS
-            emitPhase_(SERVO_SLOW_US_STOP, holdMs, "center_stop");
+            emitPhase_(SERVO_CONT_US_STOP, holdMs, "center_stop");
 #else
             emitPhase_(servoAngleToUs(SERVO_ANGLE_CENTER), holdMs, "center_front");
 #endif
@@ -394,7 +394,7 @@ public:
     }
 
     void smoothMoveTo(uint8_t deg, const char* label = "manual_angle") {
-        smoothMoveAngle_(deg, label);
+        moveToAngle_(deg, label);
     }
 
     uint16_t testPulseUs(uint16_t highUs, uint32_t phaseMs = 500) {
@@ -406,9 +406,14 @@ public:
     }
 
 #if SERVO_CONTINUOUS
-    void testBurst(bool ccw, uint16_t burstMs, uint16_t us = 0) {
-        uint16_t pulseUs = us ? us : (ccw ? SERVO_SLOW_US_CCW : SERVO_SLOW_US_CW);
-        continuousSlowBurst_(pulseUs, burstMs, ccw ? "test_ccw" : "test_cw");
+    // Calibration helper (USB desk `burst`): raw relative rotation that does NOT
+    // update the dead-reckoned angle, so the horn can be re-aligned by hand.
+    uint16_t testRotate(int16_t deg, uint16_t driveUs = SERVO_CONT_DRIVE_US) {
+        return servoContRotate(SERVO_PIN, deg, driveUs);
+    }
+
+    uint16_t testBurst(bool isCcw, uint16_t deg, uint16_t driveUs = 0) {
+        return testRotate(isCcw ? (int16_t)deg : -(int16_t)deg, driveUs ? driveUs : SERVO_CONT_DRIVE_US);
     }
 #endif
 
@@ -784,53 +789,35 @@ private:
     }
 
 #if SERVO_CONTINUOUS
-    void continuousSlowBurst_(uint16_t us, uint32_t burstMs, const char* label) {
+    // Continuous servo: dead-reckoned relative move from servoCmd_ to targetDeg
+    // using the shared full-torque stepped crawl (ServoPulse.h).
+    void moveToAngle_(uint8_t targetDeg, const char* label) {
+        if (targetDeg < SERVO_SAFE_MIN_DEG) targetDeg = SERVO_SAFE_MIN_DEG;
+        if (targetDeg > SERVO_SAFE_MAX_DEG) targetDeg = SERVO_SAFE_MAX_DEG;
+        const int16_t delta = (int16_t)targetDeg - (int16_t)servoCmd_;
 #if DEBUG_ENABLED
-        Serial.print(F("[SERVO_SLOW_CONT] burst us=")); Serial.print(us);
-        Serial.print(F(" ms=")); Serial.print(burstMs);
+        Serial.print(F("[SERVO_STEP] from=")); Serial.print(servoCmd_);
+        Serial.print(F(" to=")); Serial.print(targetDeg);
         Serial.print(F(" label=")); Serial.println(label);
 #endif
-        servoRunPhase(SERVO_PIN, us, burstMs);
-        // Active brake: 1500 us to stop motor momentum dead in its tracks
-        servoRunPhase(SERVO_PIN, SERVO_SLOW_US_STOP, SERVO_SLOW_BRAKE_MS);
-        servoClaimPin(SERVO_PIN); // pin LOW, zero idle current
+        servoContRotate(SERVO_PIN, delta);
+        servoCmd_ = targetDeg;
         settleMs_(SERVO_SETTLE_MS);
     }
+#else
+    void moveToAngle_(uint8_t targetDeg, const char* label) { smoothMoveAngle_(targetDeg, label); }
 #endif
 
+    // 180 deg radar sweep, identical for both servo types:
+    // Center -> Right (0) -> Left (180) -> Center/FRONT (90), ping at each stop.
     void lookAroundScan_(const char* tag) {
         showNotice(Emotion::THINKING, "RADAR SCAN|Slow 180 sweep|Checking path", 2);
-
-#if SERVO_CONTINUOUS
-        // Continuous 360 servo: gentle slow crawl across 180° FOV:
-        // 1. Slow gentle sweep from Center to Right (~90 deg)
-        continuousSlowBurst_(SERVO_SLOW_US_CW, SERVO_SLOW_BURST_90_MS, "slow_R_90");
+        moveToAngle_(SERVO_ANGLE_RIGHT, "scan_R");
         distR_ = pingCm();
-
-        // 2. Slow gentle sweep across front to Left (~180 deg)
-        continuousSlowBurst_(SERVO_SLOW_US_CCW, SERVO_SLOW_BURST_180_MS, "slow_L_180");
+        moveToAngle_(SERVO_ANGLE_LEFT, "scan_L");
         distL_ = pingCm();
-
-        // 3. Slow gentle sweep back to Center Front (~90 deg)
-        continuousSlowBurst_(SERVO_SLOW_US_CW, SERVO_SLOW_BURST_90_MS, "slow_C_90");
+        moveToAngle_(SERVO_ANGLE_CENTER, "scan_front");
         distC_ = pingCm();
-
-        servoCmd_ = SERVO_ANGLE_CENTER;
-#else
-        // Positional 180 servo: slow smooth microstepped sweep:
-        // 1. Smooth sweep across to Right (0 deg)
-        smoothMoveAngle_(SERVO_ANGLE_RIGHT, "scan_R");
-        distR_ = pingCm();
-
-        // 2. Smooth sweep across front to Left (180 deg)
-        smoothMoveAngle_(SERVO_ANGLE_LEFT, "scan_L");
-        distL_ = pingCm();
-
-        // 3. Smooth sweep back to FRONT position (90 deg, straight ahead)
-        smoothMoveAngle_(SERVO_ANGLE_CENTER, "scan_front");
-        distC_ = pingCm();
-#endif
-
         finishScanLogAndEvt_(tag);
     }
 

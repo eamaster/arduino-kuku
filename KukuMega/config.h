@@ -87,23 +87,28 @@
 // --- Ultrasonic Pan Servo (SERV_2 on Mega D9 / PH6 / Timer2 OC2B) ---
 // Servo mode:
 //   1 = Continuous rotation 360 servo (e.g. SG90-360 / MG90S-360):
-//       - 1500 us = STOP (0 RPM neutral)
-//       - Slow gentle creep: 1460 us CW / 1540 us CCW (~40 us offset = very slow, gentle crawl)
-//       - 180° front sweep: Center -> Right 90° -> Left 180° -> Center 90° via calibrated slow burst
-//       - Active 1500 us electrical brake prevents any momentum overrun or 360 wrap!
+//       - SERVO_CONT_US_STOP = STOP (0 RPM neutral)
+//       - Full-torque STEPPED crawl: each step = short drive kick at
+//         STOP +/- SERVO_CONT_DRIVE_US, then STOP frames (active brake).
+//         Torque stays at maximum (lifts the HY-SRF05 on the horn) while the
+//         average speed stays slow. A weak constant pulse (e.g. 1250/1750 us)
+//         sits in this servo's dead/stall band once the sensor is mounted.
+//       - Angles are dead-reckoned in degrees (same SERVO_ANGLE_* as mode 0):
+//         Center -> Right -> Left -> Center, never past the 0..180 limits.
 //   0 = Positional 180 servo (standard SG90 / MG90S 180 with internal potentiometer):
 //       - 544 us = 0°, 1500 us = 90°, 2400 us = 180°
 //       - 1 deg microstepping with delay for slow glide
 #define SERVO_CONTINUOUS         1
 #define SERVO_180                (!SERVO_CONTINUOUS)
 
-// Continuous mode slow crawl constants (active when SERVO_CONTINUOUS == 1):
-#define SERVO_SLOW_US_STOP     1500    // stop / neutral (0 RPM)
-#define SERVO_SLOW_US_CW       1250    // slow gentle CW rotation (Right)
-#define SERVO_SLOW_US_CCW      1750    // slow gentle CCW rotation (Left)
-#define SERVO_SLOW_BURST_90_MS  600UL  // duration to rotate ~90 deg at slow speed
-#define SERVO_SLOW_BURST_180_MS 1200UL // duration to rotate ~180 deg at slow speed
-#define SERVO_SLOW_BRAKE_MS     100UL  // active 1500 us electrical brake before detach
+// Continuous mode stepped-crawl constants (active when SERVO_CONTINUOUS == 1).
+// Calibrate with the USB desk command `burst ccw 90` / `burst cw 90`:
+// if the horn turns less/more than 90 deg, lower/raise SERVO_CONT_DEG_PER_STEP.
+#define SERVO_CONT_US_STOP          1500  // neutral trim (adjust if horn creeps at rest)
+#define SERVO_CONT_DRIVE_US          500  // drive offset: 1000 us CW / 2000 us CCW (proven visible)
+#define SERVO_CONT_STEP_DRIVE_FRAMES   2  // 20 ms drive frames per step (torque kick)
+#define SERVO_CONT_STEP_REST_FRAMES    6  // 20 ms STOP frames per step (sets slow average speed)
+#define SERVO_CONT_DEG_PER_STEP       15  // calibrated horn travel per step (degrees)
 
 // Positional mode constants (active when SERVO_CONTINUOUS == 0):
 #define SERVO_US_MIN           544     // 0 deg full right (standard Arduino Servo MIN_PULSE_WIDTH)

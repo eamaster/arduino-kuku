@@ -1019,16 +1019,19 @@ void loop() {
                     Serial.print(F(" avgMeas=")); Serial.println(avg);
                 } else if (!strncmp(sbuf, "burst ", 6)) {
                     char dir[8] = {0};
-                    int bms = 650;
-                    int bus = 0;
-                    sscanf(sbuf + 6, "%7s %d %d", dir, &bms, &bus);
+                    int bdeg = 90;
+                    int bdrv = 0;
+                    sscanf(sbuf + 6, "%7s %d %d", dir, &bdeg, &bdrv);
                     bool isCcw = (!strcmp(dir, "ccw") || !strcmp(dir, "left") || !strcmp(dir, "l"));
                     Buzzer::reclaimServoPin();
 #if SERVO_CONTINUOUS
-                    nav.testBurst(isCcw, (uint16_t)bms, (uint16_t)bus);
+                    int16_t delta = isCcw ? bdeg : -bdeg;
+                    uint16_t drvUs = bdrv ? (uint16_t)bdrv : SERVO_CONT_DRIVE_US;
+                    uint16_t frames = nav.testRotate(delta, drvUs);
                     Serial.print(F("[SERIAL] burst ")); Serial.print(isCcw ? F("CCW") : F("CW"));
-                    Serial.print(F(" ms=")); Serial.print(bms);
-                    Serial.print(F(" us=")); Serial.println(bus ? bus : (isCcw ? SERVO_SLOW_US_CCW : SERVO_SLOW_US_CW));
+                    Serial.print(F(" deg=")); Serial.print(bdeg);
+                    Serial.print(F(" drvUs=")); Serial.print(drvUs);
+                    Serial.print(F(" frames=")); Serial.println(frames);
 #else
                     Serial.println(F("[SERIAL] burst is for continuous servo mode"));
 #endif

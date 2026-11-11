@@ -181,7 +181,7 @@ arduino-kuku/
 | **Motor Shield** | L293D Shield v1 (`AFMotor`) | `D3, D4, D5, D6, D7, D8, D11, D12` | Stacked shield. `D7` = `MOTORENABLE` (`/OE`, active LOW, read via `PINH4`), `D8` = `MOTORDATA`, `D12` = `MOTORLATCH`, `D4` = `MOTORCLK`. |
 | **Left Wheel** | TT DC Gearmotor (`M1`) | `D11` (`PB5` / `OC1A`) | Timer1 `976 Hz` 8-bit Fast PWM (`OCR1A`, `MOTOR_LEFT_POLARITY`). Constructed lazily on first robot activation. |
 | **Right Wheel** | TT DC Gearmotor (`M2`) | `D3` (`PE5` / `OC3C`) | Timer3 `976 Hz` 8-bit Fast PWM (`OCR3C`, `MOTOR_RIGHT_POLARITY`). Constructed lazily on first robot activation. |
-| **US Pan Servo** | `SG90` / `MG90S` (`Continuous 360` or `180° Positional`) | `D9` (`PH6` / `OC2B` / shield `SERV_2`) | Pure GPIO 50 Hz bit-bang via `ServoPulse.h`. In continuous mode (`SERVO_CONTINUOUS = 1`), executes a slow gentle 180° front crawl (1460 µs CW Right ~90° -> 1540 µs CCW Left ~180° -> 1460 µs CW Center Front) with active 1500 µs braking, strictly preventing full 360 rotations and wire wrapping. In positional mode (`SERVO_CONTINUOUS = 0`), executes a smooth 0°–180° sweep with 1° microstepping and step delays. Detaches `LOW` for `0 mA` idle current. Shield `SER1` (`SERVO_1`) is `D10` (`PB4` / `OC2A`). |
+| **US Pan Servo** | `SG90` / `MG90S` (`Continuous 360` or `180° Positional`) | `D9` (`PH6` / `OC2B` / shield `SERV_2`) | Pure GPIO 50 Hz bit-bang via `ServoPulse.h`. In continuous mode (`SERVO_CONTINUOUS = 1`), executes a slow gentle 180° front stepped crawl (full-torque kicks at `1500 ± SERVO_CONT_DRIVE_US` interleaved with active 1500 µs braking: Center 90° -> Right 0° -> Left 180° -> Center 90°), strictly preventing full 360 rotations and wire wrapping while delivering full torque to turn the HY-SRF05 sensor. In positional mode (`SERVO_CONTINUOUS = 0`), executes a smooth 0°–180° sweep with 1° microstepping and step delays. Detaches `LOW` for `0 mA` idle current. Shield `SER1` (`SERVO_1`) is `D10` (`PB4` / `OC2A`). |
 | **Wi-Fi / MQTT** | ESP-01 (`ESP8266` ESP-AT) | `D16` (`TX2`), `D17` (`RX2`) | Hardware `Serial2` @ `115200`. `D16` -> `1 kΩ / 2.2 kΩ` divider -> `ESP RXD`; `ESP TXD` -> `D17` direct. |
 | **Buzzer** | Passive Piezo + NPN Driver | `D22` | `tone()` via `Buzzer.h` (clamped `<= 400 ms` per note; never on `D8` because shield owns `D8`). |
 | **Ground IR** | HW-201 Digital IR | `D23` | Mounted **under chassis facing down**: 2 physical LEDs on sensor board (Power + Detection). Solid floor = **both LEDs lit** (`LOW`). Hole / space at bottom = **detection LED turns OFF** (`HIGH`), triggering instant forward-stop safety. |
@@ -676,8 +676,9 @@ When `DEBUG_ENABLED` is `1` in [`KukuMega/config.h`](./KukuMega/config.h), you c
 | Serial Command | Action |
 | :--- | :--- |
 | `nav` | Prints current `mode`, `en`, `st` state char, ultrasonic `cm`, and `irCliff` state. |
-| `span` *(or `servo`)* | Reclaims Timer2 and performs one safe positional (`150° L -> 30° R -> 90° FRONT`) ultrasonic sweep on `SERV_2` (`D9`). |
+| `span` *(or `servo`)* | Reclaims Timer2 and performs one safe (`Right 0° -> Left 180° -> Center 90° FRONT`) ultrasonic sweep on `SERV_2` (`D9`). |
 | `center` *(or `front`)* | Actively aligns and locks the servo horn straight ahead at `90°` FRONT (`1500 µs`). |
+| `burst <cw\|ccw> [deg] [us]` | Calibrates relative continuous servo rotation by degree steps without resetting the absolute reference. |
 | `mtest` *(or `motors`)* | Runs a 4-way bench motor test (`fwd -> back -> left -> right` at full PWM, ignoring cliff) then stops. |
 | `fwd` / `back` / `left` / `right` | Executes a timed `1.8 s` manual move at full kick-PWM (`benchIgnoreCliff_ = true`). |
 | `stop` | Immediately halts motors and clears manual move timer. |
