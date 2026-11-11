@@ -201,7 +201,7 @@ public:
             manualUntil_ = 0;
             pendingManualMs_ = 0;
             servoCenter(360);
-            showNotice(Emotion::HAPPY, "SERVO CENTER|Front 90 deg", 2);
+            if (display_) display_->say("SERVO CENTER|Front 90 deg", 2);
             queueManualEvt_("center", true);
             return true;
         }
@@ -811,7 +811,10 @@ private:
     // 180 deg radar sweep, identical for both servo types:
     // Center -> Right (0) -> Left (180) -> Center/FRONT (90), ping at each stop.
     void lookAroundScan_(const char* tag) {
-        showNotice(Emotion::THINKING, "RADAR SCAN|Slow 180 sweep|Checking path", 2);
+        if (display_) {
+            display_->say("RADAR SCAN|Slow 180 sweep|Checking path", 2);
+        }
+        servoClaimPin(SERVO_PIN);
         moveToAngle_(SERVO_ANGLE_RIGHT, "scan_R");
         distR_ = pingCm();
         moveToAngle_(SERVO_ANGLE_LEFT, "scan_L");

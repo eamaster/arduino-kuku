@@ -49,28 +49,48 @@ inline bool servoPortOf(uint8_t pin, ServoPort& p) {
     return false;
 }
 
-// Direct port write (no digitalWrite()/turnOffPWM overhead). PORTH is outside
-// the bit-addressable I/O range, so the read-modify-write is made atomic.
+// Direct port write (no digitalWrite()/turnOffPWM overhead).
+// Drives BOTH shield servo headers simultaneously:
+//   SERV_2 -> Mega D9  (PH6)
+//   SER1   -> Mega D10 (PB4)
+// This guarantees that whichever header the servo is plugged into,
+// it receives clean, jitter-free 50 Hz PWM control pulses without conflict.
 inline void servoWritePinFast(uint8_t pin, uint8_t level) {
-    ServoPort p;
-    if (!servoPortOf(pin, p)) { digitalWrite(pin, level); return; }
+#if defined(__AVR_ATmega1280__) || defined(__AVR_ATmega2560__)
     const uint8_t sreg = SREG;
     cli();
-    if (level) *p.port |= p.mask; else *p.port &= (uint8_t)~p.mask;
+    if (level) {
+        PORTH |= _BV(6);
+        PORTB |= _BV(4);
+    } else {
+        PORTH &= (uint8_t)~_BV(6);
+        PORTB &= (uint8_t)~_BV(4);
+    }
     SREG = sreg;
+    if (pin != 9 && pin != 10) digitalWrite(pin, level);
+#else
+    digitalWrite(9, level);
+    digitalWrite(10, level);
+    if (pin != 9 && pin != 10) digitalWrite(pin, level);
+#endif
 }
 
-// Reclaim Timer2 compare outputs and drive `pin` LOW as a clean GPIO output.
+// Reclaim Timer2 compare outputs and drive BOTH D9 & D10 LOW as clean GPIO outputs.
 inline void servoClaimPin(uint8_t pin = SERVO_PIN) {
     servoReclaimTimer2();
-    ServoPort p;
-    if (servoPortOf(pin, p)) {
-        *p.ddr |= p.mask;
-        servoWritePinFast(pin, LOW);
-        return;
+#if defined(__AVR_ATmega1280__) || defined(__AVR_ATmega2560__)
+    DDRH  |= _BV(6);
+    DDRB  |= _BV(4);
+    servoWritePinFast(pin, LOW);
+#endif
+    pinMode(9, OUTPUT);
+    digitalWrite(9, LOW);
+    pinMode(10, OUTPUT);
+    digitalWrite(10, LOW);
+    if (pin != 9 && pin != 10) {
+        pinMode(pin, OUTPUT);
+        digitalWrite(pin, LOW);
     }
-    pinMode(pin, OUTPUT);
-    digitalWrite(pin, LOW);
 }
 
 // Read digital pin state directly from AVR PINx without calling digitalRead()
@@ -151,23 +171,23 @@ inline uint16_t servoMoveAngle(uint8_t pin, uint8_t deg, uint32_t holdMs = SERVO
 }
 
 #if SERVO_CONTINUOUS
-// Rotate a continuous-rotation servo by ~`deg` degrees using full-torque steps
-// (+deg = CCW / toward SERVO_ANGLE_LEFT, -deg = CW / toward SERVO_ANGLE_RIGHT,
-// matching positional mode where a larger pulse means a larger angle).
-// Each step: SERVO_CONT_STEP_DRIVE_FRAMES at STOP +/- driveUs (full torque kick),
-// then SERVO_CONT_STEP_REST_FRAMES at STOP (active brake) -> slow average speed.
-// Ends with the pin LOW (zero idle current). Returns emitted frame count.
+// Rotate a continuous-rotation servo by ~`deg` degrees using an unbroken torque burst
+// (+deg = CCW / toward SERVO_ANGLE_LEFT, -deg = CW / toward SERVO_ANGLE_RIGHT).
+// 1. Emits continuous 50 Hz drive pulses at STOP +/- driveUs for solid motor torque
+//    to overcome sensor inertia and friction without stalling.
+// 2. Emits active brake pulses (1500 us) to stop rotation dead at target.
+// 3. Detaches pin LOW to eliminate idle hum and power draw.
 inline uint16_t servoContRotate(uint8_t pin, int16_t deg, uint16_t driveUs = SERVO_CONT_DRIVE_US) {
+    if (deg == 0) return 0;
     const uint16_t absDeg = (uint16_t)(deg < 0 ? -deg : deg);
-    const uint16_t steps  = (uint16_t)((absDeg + SERVO_CONT_DEG_PER_STEP / 2) / SERVO_CONT_DEG_PER_STEP);
+    uint32_t burstMs = (uint32_t)absDeg * SERVO_CONT_MS_PER_DEG;
+    if (burstMs < SERVO_CONT_MIN_BURST_MS) burstMs = SERVO_CONT_MIN_BURST_MS;
+
     const uint16_t drivePulse = (deg > 0) ? (uint16_t)(SERVO_CONT_US_STOP + driveUs)
                                           : (uint16_t)(SERVO_CONT_US_STOP - driveUs);
     servoClaimPin(pin);
-    uint16_t frames = 0;
-    for (uint16_t s = 0; s < steps; s++) {
-        for (uint8_t f = 0; f < SERVO_CONT_STEP_DRIVE_FRAMES; f++, frames++) servoPulseFrame(pin, drivePulse);
-        for (uint8_t f = 0; f < SERVO_CONT_STEP_REST_FRAMES;  f++, frames++) servoPulseFrame(pin, SERVO_CONT_US_STOP);
-    }
+    uint16_t frames = servoRunPhase(pin, drivePulse, burstMs);
+    frames += servoRunPhase(pin, SERVO_CONT_US_STOP, SERVO_CONT_BRAKE_MS);
     servoWritePinFast(pin, LOW);
     return frames;
 }
