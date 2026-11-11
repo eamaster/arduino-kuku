@@ -121,14 +121,13 @@
 #define SERVO_US_CCW          SERVO_US_MAX
 #define SERVO_US_STOP         SERVO_US_MID
 
-// Front 90° safe radar sweep boundaries (45° to 135°, centered at 90° FRONT):
-// Restricting the radar sweep to the front 90° arc prevents excessive spin,
-// body collision, and wire wrapping.
-#define SERVO_SAFE_MIN_DEG      45     // front-right limit (45 deg)
-#define SERVO_SAFE_MAX_DEG     135     // front-left limit (135 deg)
-#define SERVO_ANGLE_RIGHT       45     // front-right scan angle (45 deg)
+// Front 180° radar sweep boundaries (0° to 180°, centered at 90° FRONT):
+// Sweeps across the front hemisphere (0° Right -> 180° Left -> 90° Front).
+#define SERVO_SAFE_MIN_DEG       0     // full right limit (0 deg)
+#define SERVO_SAFE_MAX_DEG     180     // full left limit (180 deg)
+#define SERVO_ANGLE_RIGHT        0     // full right scan angle (0 deg)
 #define SERVO_ANGLE_CENTER      90     // FRONT position (straight ahead, 90 deg)
-#define SERVO_ANGLE_LEFT       135     // front-left scan angle (135 deg)
+#define SERVO_ANGLE_LEFT       180     // full left scan angle (180 deg)
 #define SERVO_HOLD_MS          300UL   // 50 Hz pulse train duration to reach angle firmly
 #define SERVO_SETTLE_MS         80UL   // post-move settle before ultrasonic ping
 #define SERVO_SWEEP_STEP_DEG     1     // 1 deg per step for ultra-smooth glide

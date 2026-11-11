@@ -808,11 +808,11 @@ private:
     void moveToAngle_(uint8_t targetDeg, const char* label) { smoothMoveAngle_(targetDeg, label); }
 #endif
 
-    // 90 deg front radar sweep, identical for both servo types:
-    // Center (90) -> Right (45) -> Left (135) -> Center/FRONT (90), ping at each stop.
+    // 180 deg front radar sweep, identical for both servo types:
+    // Center (90) -> Right (0) -> Left (180) -> Center/FRONT (90), ping at each stop.
     void lookAroundScan_(const char* tag) {
         if (display_) {
-            display_->say("RADAR SCAN|Slow 90 sweep|Checking path", 2);
+            display_->say("RADAR SCAN|Slow 180 sweep|Checking path", 2);
         }
         servoClaimPin(SERVO_PIN);
         moveToAngle_(SERVO_ANGLE_RIGHT, "scan_R");
