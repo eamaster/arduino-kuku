@@ -104,13 +104,13 @@
 // Continuous mode continuous drive constants (active when SERVO_CONTINUOUS == 1).
 // SG90/MG90S 360 continuous servo:
 //   - 1500 us = STOP (neutral, active electrical brake)
-//   - 1000 us = full CW / 2000 us = full CCW (unbroken burst ensures maximum starting torque)
-//   - Calibrated ~4 ms/deg drive (~360 ms for 90°, ~720 ms for 180°) sweeps smoothly across the front
-//     without stalling against sensor inertia or cable pull, and strictly prevents 360 wrap.
+//   - 350 us drive offset: 1150 us CW / 1850 us CCW for slower, controlled spin
+//   - Calibrated 2 ms/deg drive (~90 ms for 45°, ~180 ms for 90°)
+//   - Active brake (80 ms at 1500 us) to stop rotation dead at target without overshoot
 #define SERVO_CONT_US_STOP          1500  // neutral trim (adjust if horn creeps at rest)
-#define SERVO_CONT_DRIVE_US          500  // drive offset: 1000 us CW / 2000 us CCW (solid torque)
-#define SERVO_CONT_MS_PER_DEG        4UL  // ms continuous drive per degree of rotation
-#define SERVO_CONT_MIN_BURST_MS    120UL  // minimum drive burst to overcome stiction
+#define SERVO_CONT_DRIVE_US          350  // drive offset: 1150 us CW / 1850 us CCW (gentle, controlled speed)
+#define SERVO_CONT_MS_PER_DEG        2UL  // ms continuous drive per degree of rotation
+#define SERVO_CONT_MIN_BURST_MS     80UL  // minimum drive burst to overcome stiction
 #define SERVO_CONT_BRAKE_MS         80UL  // active brake duration (1500 us) to stop horn cleanly
 
 // Positional mode constants (active when SERVO_CONTINUOUS == 0):
@@ -121,11 +121,14 @@
 #define SERVO_US_CCW          SERVO_US_MAX
 #define SERVO_US_STOP         SERVO_US_MID
 
-#define SERVO_SAFE_MIN_DEG       0     // full right limit (0 deg)
-#define SERVO_SAFE_MAX_DEG     180     // full left limit (180 deg)
-#define SERVO_ANGLE_RIGHT        0     // full right scan angle (0 deg)
+// Front 90° safe radar sweep boundaries (45° to 135°, centered at 90° FRONT):
+// Restricting the radar sweep to the front 90° arc prevents excessive spin,
+// body collision, and wire wrapping.
+#define SERVO_SAFE_MIN_DEG      45     // front-right limit (45 deg)
+#define SERVO_SAFE_MAX_DEG     135     // front-left limit (135 deg)
+#define SERVO_ANGLE_RIGHT       45     // front-right scan angle (45 deg)
 #define SERVO_ANGLE_CENTER      90     // FRONT position (straight ahead, 90 deg)
-#define SERVO_ANGLE_LEFT       180     // full left scan angle (180 deg)
+#define SERVO_ANGLE_LEFT       135     // front-left scan angle (135 deg)
 #define SERVO_HOLD_MS          300UL   // 50 Hz pulse train duration to reach angle firmly
 #define SERVO_SETTLE_MS         80UL   // post-move settle before ultrasonic ping
 #define SERVO_SWEEP_STEP_DEG     1     // 1 deg per step for ultra-smooth glide

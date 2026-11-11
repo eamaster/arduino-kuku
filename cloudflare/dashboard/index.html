@@ -416,7 +416,7 @@
     <!-- 1. Radar Sweep Display -->
     <div class="card">
       <div class="card-title">
-        <span>📡 Ultrasonic Radar Sweep (0° – 180°)</span>
+        <span>📡 Ultrasonic Radar Sweep (45° – 135°)</span>
         <button class="settings-btn" id="btnScanNow" style="padding:4px 10px;" onclick="triggerScan()">Scan Now</button>
       </div>
 
@@ -426,7 +426,7 @@
 
       <div class="radar-readouts">
         <div class="box">
-          Left (160°)
+          Left (135°)
           <span id="readoutLeft">-- cm</span>
         </div>
         <div class="box">
@@ -434,7 +434,7 @@
           <span id="readoutCenter">-- cm</span>
         </div>
         <div class="box">
-          Right (20°)
+          Right (45°)
           <span id="readoutRight">-- cm</span>
         </div>
       </div>
@@ -816,18 +816,18 @@
       function step(now) {
         if (!isScanning) return;
         const elapsed = (now - scanStartTime) % 2500;
-        // Phase 1 (0..600ms): 90° -> 20° (Right)
-        // Phase 2 (600..1800ms): 20° -> 160° (Left)
-        // Phase 3 (1800..2400ms): 160° -> 90° (Center)
+        // Phase 1 (0..600ms): 90° -> 45° (Right)
+        // Phase 2 (600..1800ms): 45° -> 135° (Left)
+        // Phase 3 (1800..2400ms): 135° -> 90° (Center)
         if (elapsed < 600) {
           sweepDir = -1;
-          sweepAngle = 90 - (70 * (elapsed / 600));
+          sweepAngle = 90 - (45 * (elapsed / 600));
         } else if (elapsed < 1800) {
           sweepDir = 1;
-          sweepAngle = 20 + (140 * ((elapsed - 600) / 1200));
+          sweepAngle = 45 + (90 * ((elapsed - 600) / 1200));
         } else if (elapsed < 2400) {
           sweepDir = -1;
-          sweepAngle = 160 - (70 * ((elapsed - 1800) / 600));
+          sweepAngle = 135 - (45 * ((elapsed - 1800) / 600));
         } else {
           sweepAngle = 90;
         }
@@ -888,7 +888,7 @@
       const bRadar = document.getElementById('btnRadarScan');
       if (bScan) bScan.textContent = '⏳ Scanning...';
       if (bRadar) bRadar.textContent = '⏳ Scanning...';
-      document.getElementById('lcdBubble').textContent = 'RADAR SCAN|Sweeping 0°-180°|Detecting obstacles...';
+      document.getElementById('lcdBubble').textContent = 'RADAR SCAN|Sweeping 45°-135°|Detecting obstacles...';
       startScanAnimation();
       sendAction('span');
       // Watchdog: reset button labels after 7s if ACK dropped
@@ -1062,10 +1062,10 @@
       ctx.fillStyle = '#ffffff';
       ctx.fill();
 
-      // 5. Draw obstacle blips (Left 160°, Center 90°, Right 20°)
-      plotBlip(ctx, cx, cy, maxR, 160, distLeft);
+      // 5. Draw obstacle blips (Left 135°, Center 90°, Right 45°)
+      plotBlip(ctx, cx, cy, maxR, 135, distLeft);
       plotBlip(ctx, cx, cy, maxR, 90, distCenter);
-      plotBlip(ctx, cx, cy, maxR, 20, distRight);
+      plotBlip(ctx, cx, cy, maxR, 45, distRight);
 
       // 6. Draw Sweep Beam Needle & Scanning Glow Sector
       const needleRad = Math.PI - (sweepAngle * Math.PI / 180);
