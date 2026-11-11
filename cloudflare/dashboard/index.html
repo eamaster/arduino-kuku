@@ -417,7 +417,7 @@
     <div class="card">
       <div class="card-title">
         <span>📡 Ultrasonic Radar Sweep (0° – 180°)</span>
-        <button class="settings-btn" style="padding:4px 10px;" onclick="triggerScan()">Scan Now</button>
+        <button class="settings-btn" id="btnScanNow" style="padding:4px 10px;" onclick="triggerScan()">Scan Now</button>
       </div>
 
       <div class="radar-container">
@@ -499,9 +499,9 @@
       </div>
 
       <div class="btn-group">
-        <button onclick="sendAction('center')">Center (90°)</button>
-        <button onclick="sendAction('span')">Radar Scan</button>
-        <button onclick="sendAction('status')">Query Status</button>
+        <button id="btnCenter" onclick="centerServo()">Center (90°)</button>
+        <button id="btnRadarScan" onclick="triggerScan()">Radar Scan</button>
+        <button id="btnQueryStatus" onclick="queryStatus()">Query Status</button>
       </div>
     </div>
 
@@ -604,6 +604,9 @@
     let distLeft = 0, distCenter = 0, distRight = 0;
     let sweepAngle = 90;
     let isScanning = false;
+    let scanAnimFrame = null;
+    let scanStartTime = 0;
+    let sweepDir = 1;
 
     // Emotions map
     const EMOTION_FACES = {
@@ -672,15 +675,31 @@
       // 1. Status / Mode
       if (j.status === 'offline') {
         document.getElementById('currentModeText').textContent = 'OFFLINE';
+        const badge = document.getElementById('modeBadge');
+        if (badge) badge.className = 'badge disconnected';
         updateModeButtons(null);
-      } else if (j.mode) {
+      } else if (j.status === 'online') {
+        const badge = document.getElementById('modeBadge');
+        if (badge) badge.className = 'badge';
+        if (document.getElementById('currentModeText').textContent === 'OFFLINE') {
+          document.getElementById('currentModeText').textContent = 'ONLINE';
+          sendCommand({ v: 1, cmd: 'robot', action: 'status' });
+        }
+      }
+
+      if (j.mode) {
         updateModeButtons(j.mode);
       }
 
       // 2. Ultrasonic Radar Sweep & Obstacles
-      const isScanEvt = (j.cmd === 'robot' && (j.evt === 'scan' || j.action === 'span' || j.action === 'scan')) ||
-                        (j.l != null && j.c != null && j.r != null);
+      const isScanEvt = (j.cmd === 'robot' && (j.evt === 'scan' || j.action === 'span' || j.action === 'scan'));
       if (isScanEvt) {
+        stopScanAnimation();
+        const bScan = document.getElementById('btnScanNow');
+        const bRadar = document.getElementById('btnRadarScan');
+        if (bScan) bScan.textContent = 'Scan Now';
+        if (bRadar) bRadar.textContent = 'Radar Scan';
+
         if (j.l != null) distLeft = j.l;
         if (j.c != null) distCenter = j.c;
         if (j.r != null) distRight = j.r;
@@ -688,6 +707,7 @@
         document.getElementById('readoutCenter').textContent = distCenter + ' cm';
         document.getElementById('readoutRight').textContent = distRight + ' cm';
         document.getElementById('metricDist').textContent = distCenter;
+        document.getElementById('lcdBubble').textContent = `SCAN COMPLETE|L:${distLeft} C:${distCenter} R:${distRight} cm`;
         drawRadar();
       }
 
@@ -697,10 +717,28 @@
         distCenter = obstacleCm;
         document.getElementById('metricDist').textContent = obstacleCm;
         document.getElementById('readoutCenter').textContent = obstacleCm + ' cm';
-        drawRadar();
+        if (j.l != null && distLeft === 0) { distLeft = j.l; document.getElementById('readoutLeft').textContent = j.l + ' cm'; }
+        if (j.r != null && distRight === 0) { distRight = j.r; document.getElementById('readoutRight').textContent = j.r + ' cm'; }
+        if (!isScanning) drawRadar();
       }
 
-      // 3. Ground / Hole / Downward IR (D23)
+      // 3. Action ACKs (center, status)
+      if (j.cmd === 'robot') {
+        if (j.action === 'center') {
+          const bCenter = document.getElementById('btnCenter');
+          if (bCenter) bCenter.textContent = 'Center (90°)';
+          stopScanAnimation();
+          document.getElementById('lcdBubble').textContent = 'SERVO CENTERED|Front 90 deg ready';
+        }
+        if (j.action === 'status' || j.status === true) {
+          const bStatus = document.getElementById('btnQueryStatus');
+          if (bStatus) bStatus.textContent = 'Query Status';
+          const modeUpper = (j.mode || 'ONLINE').toUpperCase();
+          document.getElementById('lcdBubble').textContent = `STATUS: ${modeUpper}|Speed: ${j.spd || 255}|ST: ${j.st || 'I'}`;
+        }
+      }
+
+      // 4. Ground / Hole / Downward IR (D23)
       if (j.hole != null || j.ir != null) {
         let isHole = false;
         if (typeof j.ir === 'object' && j.ir !== null) {
@@ -720,7 +758,7 @@
         }
       }
 
-      // 4. TCRT Cliff Sensor (D28)
+      // 5. TCRT Cliff Sensor (D28)
       if (j.cliff != null) {
         const isCliff = Boolean(j.cliff);
         const tcrtPill = document.getElementById('metricTcrtPill');
@@ -733,21 +771,21 @@
         }
       }
 
-      // 5. Ambient Temp
+      // 6. Ambient Temp
       if (j.tempC != null) {
         const tVal = Number(j.tempC);
         document.getElementById('metricTemp').textContent = isNaN(tVal) ? j.tempC : tVal.toFixed(1);
         document.getElementById('lcdTemp').textContent = 'T:' + (isNaN(tVal) ? j.tempC : tVal.toFixed(0)) + '°C';
       }
 
-      // 6. Ambient Light
+      // 7. Ambient Light
       const lightVal = (j.light != null) ? j.light : ((j.lightPct != null) ? j.lightPct : null);
       if (lightVal != null) {
         document.getElementById('metricLight').textContent = lightVal;
         document.getElementById('lcdLight').textContent = 'L:' + lightVal + '%';
       }
 
-      // 7. Motor Speed (PWM)
+      // 8. Motor Speed (PWM)
       const pwmVal = (j.pwm != null) ? j.pwm : ((j.spd != null) ? j.spd : ((j.speed != null) ? j.speed : null));
       if (pwmVal != null) {
         document.getElementById('metricPwm').textContent = `${pwmVal} / 255`;
@@ -755,18 +793,58 @@
         document.getElementById('speedVal').textContent = pwmVal;
       }
 
-      // 8. Robot State
+      // 9. Robot State
       if (j.st != null) {
         document.getElementById('lcdState').textContent = 'ST:' + j.st;
       }
 
-      // 9. Face & Speech
+      // 10. Face & Speech
       if (j.emotion && EMOTION_FACES[j.emotion]) {
         document.getElementById('lcdFace').textContent = EMOTION_FACES[j.emotion];
       }
       if (j.text) {
         document.getElementById('lcdBubble').textContent = j.text.replace(/\|/g, '\n');
       }
+    }
+
+    // --- Scan Animation Engine ---
+    function startScanAnimation() {
+      if (scanAnimFrame) cancelAnimationFrame(scanAnimFrame);
+      isScanning = true;
+      scanStartTime = performance.now();
+
+      function step(now) {
+        if (!isScanning) return;
+        const elapsed = (now - scanStartTime) % 2500;
+        // Phase 1 (0..600ms): 90° -> 20° (Right)
+        // Phase 2 (600..1800ms): 20° -> 160° (Left)
+        // Phase 3 (1800..2400ms): 160° -> 90° (Center)
+        if (elapsed < 600) {
+          sweepDir = -1;
+          sweepAngle = 90 - (70 * (elapsed / 600));
+        } else if (elapsed < 1800) {
+          sweepDir = 1;
+          sweepAngle = 20 + (140 * ((elapsed - 600) / 1200));
+        } else if (elapsed < 2400) {
+          sweepDir = -1;
+          sweepAngle = 160 - (70 * ((elapsed - 1800) / 600));
+        } else {
+          sweepAngle = 90;
+        }
+        drawRadar();
+        scanAnimFrame = requestAnimationFrame(step);
+      }
+      scanAnimFrame = requestAnimationFrame(step);
+    }
+
+    function stopScanAnimation() {
+      isScanning = false;
+      if (scanAnimFrame) {
+        cancelAnimationFrame(scanAnimFrame);
+        scanAnimFrame = null;
+      }
+      sweepAngle = 90;
+      drawRadar();
     }
 
     // --- Command Publisher ---
@@ -798,7 +876,6 @@
     }
 
     function sendAction(action) {
-      if (action === 'span') isScanning = true;
       if (action === 'status') {
         sendCommand({ v: 1, cmd: 'robot', action: 'status' });
       } else {
@@ -807,7 +884,44 @@
     }
 
     function triggerScan() {
+      const bScan = document.getElementById('btnScanNow');
+      const bRadar = document.getElementById('btnRadarScan');
+      if (bScan) bScan.textContent = '⏳ Scanning...';
+      if (bRadar) bRadar.textContent = '⏳ Scanning...';
+      document.getElementById('lcdBubble').textContent = 'RADAR SCAN|Sweeping 0°-180°|Detecting obstacles...';
+      startScanAnimation();
       sendAction('span');
+      // Watchdog: reset button labels after 7s if ACK dropped
+      setTimeout(() => {
+        if (isScanning) {
+          stopScanAnimation();
+          if (bScan) bScan.textContent = 'Scan Now';
+          if (bRadar) bRadar.textContent = 'Radar Scan';
+        }
+      }, 7000);
+    }
+
+    function centerServo() {
+      const bCenter = document.getElementById('btnCenter');
+      if (bCenter) bCenter.textContent = '⏳ Centering...';
+      stopScanAnimation();
+      sweepAngle = 90;
+      drawRadar();
+      document.getElementById('lcdBubble').textContent = 'SERVO CENTER|Front 90 deg|Aligned center';
+      sendAction('center');
+      setTimeout(() => {
+        if (bCenter) bCenter.textContent = 'Center (90°)';
+      }, 1200);
+    }
+
+    function queryStatus() {
+      const bStatus = document.getElementById('btnQueryStatus');
+      if (bStatus) bStatus.textContent = '⏳ Querying...';
+      document.getElementById('lcdBubble').textContent = 'QUERY STATUS|Requesting telemetry|From Mega MCU...';
+      sendAction('status');
+      setTimeout(() => {
+        if (bStatus) bStatus.textContent = 'Query Status';
+      }, 1500);
     }
 
     function setMode(mode) {
@@ -826,9 +940,11 @@
       document.getElementById('modeAutoBtn').className = (m === 'auto') ? 'active-mode' : '';
       document.getElementById('modeManualBtn').className = (m === 'manual') ? 'active-mode' : '';
       document.getElementById('modeOffBtn').className = (m === 'off') ? 'active-mode' : '';
-      if (m) {
-        document.getElementById('currentModeText').textContent = m.toUpperCase();
-      }
+      const modeText = document.getElementById('currentModeText');
+      if (m === 'auto') modeText.textContent = 'AUTO NAV';
+      else if (m === 'manual') modeText.textContent = 'MANUAL';
+      else if (m === 'off') modeText.textContent = 'POWER OFF';
+      else if (m) modeText.textContent = m.toUpperCase();
     }
 
     function updateSpeed(val) {
@@ -950,6 +1066,39 @@
       plotBlip(ctx, cx, cy, maxR, 160, distLeft);
       plotBlip(ctx, cx, cy, maxR, 90, distCenter);
       plotBlip(ctx, cx, cy, maxR, 20, distRight);
+
+      // 6. Draw Sweep Beam Needle & Scanning Glow Sector
+      const needleRad = Math.PI - (sweepAngle * Math.PI / 180);
+      const nx = cx + maxR * Math.cos(needleRad);
+      const ny = cy - maxR * Math.sin(needleRad);
+
+      if (isScanning) {
+        const sweepSpan = (sweepDir > 0 ? 0.35 : -0.35);
+        ctx.save();
+        ctx.beginPath();
+        ctx.moveTo(cx, cy);
+        ctx.arc(cx, cy, maxR, Math.min(needleRad, needleRad + sweepSpan), Math.max(needleRad, needleRad + sweepSpan));
+        ctx.fillStyle = 'rgba(0, 229, 255, 0.22)';
+        ctx.shadowColor = '#00e5ff';
+        ctx.shadowBlur = 10;
+        ctx.fill();
+        ctx.restore();
+      }
+
+      ctx.beginPath();
+      ctx.moveTo(cx, cy);
+      ctx.lineTo(nx, ny);
+      ctx.strokeStyle = isScanning ? '#ffffff' : '#00e5ff';
+      ctx.lineWidth = isScanning ? 2.5 : 2;
+      ctx.shadowColor = '#00e5ff';
+      ctx.shadowBlur = isScanning ? 12 : 6;
+      ctx.stroke();
+      ctx.shadowBlur = 0;
+
+      ctx.beginPath();
+      ctx.arc(nx, ny, 4, 0, Math.PI * 2);
+      ctx.fillStyle = '#00e5ff';
+      ctx.fill();
     }
 
     function plotBlip(ctx, cx, cy, maxR, deg, cm) {

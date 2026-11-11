@@ -669,7 +669,9 @@ void onMqttMessage(char* topic, uint8_t* payload, unsigned int length) {
                        cmd.robotAction[0] ? cmd.robotAction : "");
         }
         net.publishEvent(ackBuf);
-        if (modeChanged) {
+        if (hasScan) {
+            lastTelemetryMs = millis();
+        } else if (modeChanged) {
             lastTelemetryMs = millis() - (TELEMETRY_INTERVAL_MS - 250UL);
         }
 #if DEBUG_ENABLED
