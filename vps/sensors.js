@@ -183,7 +183,10 @@ if (mode === 'emotion') {
   } else if (a === 'speed' && args[1] != null && !Number.isNaN(Number(args[1]))) {
     payload = { v: 1, id, cmd: 'robot', speed: Math.max(0, Math.min(255, Number(args[1]) | 0)) };
   } else if (ROBOT_ACTIONS.includes(a)) {
-    payload = { v: 1, id, cmd: 'robot', mode: 'manual', action: a };
+    payload = { v: 1, id, cmd: 'robot', action: a };
+    if (!['scan', 'span', 'center', 'front'].includes(a)) {
+      payload.mode = 'manual';
+    }
     if (speed != null && !Number.isNaN(speed)) payload.speed = Math.max(0, Math.min(255, speed | 0));
     if (ms != null && !Number.isNaN(ms)) payload.ms = Math.max(0, Math.min(60000, ms | 0));
     if (a === 'scan' || a === 'span') waitMs = 15000;

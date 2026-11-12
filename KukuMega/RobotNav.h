@@ -179,9 +179,13 @@ public:
 
     bool manualAction(const char* action, uint8_t speed, uint16_t ms) {
         if (!action) return false;
-        if (mode_ != RobotMode::MANUAL) setMode(RobotMode::MANUAL);
+        const bool isHeadAction = (!strcmp(action, "center") || !strcmp(action, "front") ||
+                                   !strcmp(action, "scan")   || !strcmp(action, "span"));
+        if (!isHeadAction && mode_ != RobotMode::MANUAL) {
+            setMode(RobotMode::MANUAL);
+        }
         touchManual_();
-        motors_.setSpeed(speed > 0 ? speed : 255);
+        if (speed > 0) motors_.setSpeed(speed);
         Buzzer::reclaimServoPin();
 
         if (!strcmp(action, "stop")) {
@@ -200,7 +204,18 @@ public:
             motors_.stop();
             manualUntil_ = 0;
             pendingManualMs_ = 0;
-            servoCenter(360);
+#if SERVO_CONTINUOUS
+            if (servoCmd_ == SERVO_ANGLE_CENTER) {
+                // Physical confirmation nudge when already at center:
+                servoContRotate(SERVO_PIN, -20);
+                settleMs_(40);
+                servoContRotate(SERVO_PIN, 20);
+            } else {
+                moveToAngle_(SERVO_ANGLE_CENTER, "center");
+            }
+#else
+            moveToAngle_(SERVO_ANGLE_CENTER, "center");
+#endif
             if (display_) display_->say("SERVO CENTER|Front 90 deg", 2);
             queueManualEvt_("center", true);
             return true;
@@ -512,7 +527,7 @@ public:
                 maybeCliffEvt_();
                 logMotor_("MANUAL fwd hole back");
             } else if (!benchIgnoreCliff_ && isHoleOrSpaceAtBottom()) {
-                if (st_ != NavState::IDLE) {
+                if (st_ != NavState::IDLE && !strcmp(lastManualAction_, "fwd")) {
                     motors_.stop();
                     st_ = NavState::IDLE;
                     manualUntil_ = 0;
@@ -619,45 +634,48 @@ public:
             if (distR_ == 0) distR_ = US_MAX_CM;
             if (distC_ == 0) distC_ = US_MAX_CM;
             {
-                const uint16_t margin = 5;
-                const bool lBlocked = distL_ < US_CLEAR_CM;
-                const bool rBlocked = distR_ < US_CLEAR_CM;
-                const bool cClear = distC_ >= US_CLEAR_CM;
+                const bool cClear = (distC_ >= US_CLEAR_CM);
+                const bool lClear = (distL_ >= US_CLEAR_CM);
+                const bool rClear = (distR_ >= US_CLEAR_CM);
 #if DEBUG_ENABLED
                 Serial.print(F("[NAV] DECIDE L=")); Serial.print(distL_);
                 Serial.print(F(" C=")); Serial.print(distC_);
                 Serial.print(F(" R=")); Serial.println(distR_);
 #endif
-                if (lBlocked && rBlocked) {
+                if (isHoleOrSpaceAtBottom()) {
+                    motors_.stop();
+                    st_ = NavState::CLIFF_HOLD;
+                    reportProblem(Emotion::SURPRISED, "HOLE DETECTED!|Motors halted|Clear ground", 3);
+                    logMotor_("HOLD hole in decide");
+                    break;
+                }
+
+                if (cClear) {
+                    // Path ahead is clear! Cruise forward.
+                    motors_.forward();
+                    st_ = NavState::DRIVE;
+                    reportProblem(Emotion::HAPPY, "PATH IS CLEAR!|Cruising FWD", 2);
+                    logMotor_("FWD clear");
+                } else if (!lClear && !rClear) {
+                    // Front and both sides obstructed: reverse away.
                     motors_.backward();
                     st_ = NavState::REVERSE;
                     stateUntil_ = now + NAV_REVERSE_MS;
                     reportProblem(Emotion::SAD, "ALL BLOCKED!|Backing away &|Turning round", 2);
                     logMotor_("BACK both");
-                } else if (!lBlocked && !rBlocked && cClear &&
-                           (uint16_t)abs((int)distL_ - (int)distR_) <= margin) {
-                    if (isHoleOrSpaceAtBottom()) {
-                        motors_.stop();
-                        st_ = NavState::CLIFF_HOLD;
-                        reportProblem(Emotion::SURPRISED, "HOLE DETECTED!|Motors halted|Clear ground", 3);
-                        logMotor_("HOLD hole in decide");
-                    } else {
-                        motors_.forward();
-                        st_ = NavState::DRIVE;
-                        reportProblem(Emotion::HAPPY, "PATH IS CLEAR!|Cruising FWD", 2);
-                        logMotor_("FWD clear");
-                    }
-                } else if (distL_ >= distR_ + margin || (!lBlocked && rBlocked)) {
+                } else if (distL_ >= distR_) {
+                    // Left has more room: steer left.
                     motors_.turnLeft();
                     st_ = NavState::TURN_LEFT;
                     stateUntil_ = now + NAV_TURN_MS;
-                    reportProblem(Emotion::THINKING, "OBSTACLE RIGHT|Steering left|Way is clear", 2);
+                    reportProblem(Emotion::THINKING, "OBSTACLE FRONT|Steering left|Way is clear", 2);
                     logMotor_("TURN_L");
                 } else {
+                    // Right has more room: steer right.
                     motors_.turnRight();
                     st_ = NavState::TURN_RIGHT;
                     stateUntil_ = now + NAV_TURN_MS;
-                    reportProblem(Emotion::THINKING, "OBSTACLE LEFT!|Steering right|Way is clear", 2);
+                    reportProblem(Emotion::THINKING, "OBSTACLE FRONT|Steering right|Way is clear", 2);
                     logMotor_("TURN_R");
                 }
             }
@@ -701,11 +719,22 @@ public:
         case NavState::CLIFF_REVERSE:
             if ((int32_t)(now - stateUntil_) >= 0) {
                 if (isHoleOrSpaceAtBottom()) {
-                    motors_.stop();
-                    st_ = NavState::CLIFF_HOLD;
-                    reportProblem(Emotion::SURPRISED, "EDGE DETECTED!|Near hole edge|Motors stopped", 3);
-                    logMotor_("HOLD after cliff reverse: still hole");
+                    if (cliffEscapeTries_ < 3) {
+                        cliffEscapeTries_++;
+                        motors_.backward();
+                        stateUntil_ = now + NAV_REVERSE_MS;
+                        reportProblem(Emotion::SURPRISED, "EDGE DETECTED!|Backing further|Away from edge", 3);
+                        logMotor_("BACK cliff retry");
+                    } else {
+                        cliffEscapeTries_ = 0;
+                        motors_.turnRight();
+                        st_ = NavState::TURN_RIGHT;
+                        stateUntil_ = now + (NAV_TURN_MS * 2);
+                        reportProblem(Emotion::SURPRISED, "EDGE DETECTED!|Pivoting away|From drop-off", 3);
+                        logMotor_("TURN_R cliff escape");
+                    }
                 } else {
+                    cliffEscapeTries_ = 0;
                     motors_.turnLeft();
                     st_ = NavState::TURN_LEFT;
                     stateUntil_ = now + NAV_TURN_MS;
@@ -727,6 +756,17 @@ public:
 
         case NavState::CLIFF_HOLD:
             motors_.stop();
+            if (!isHoleOrSpaceAtBottom()) {
+                cliffEscapeTries_ = 0;
+                if (mode_ == RobotMode::AUTO) {
+                    st_ = NavState::DRIVE;
+                    motors_.forward();
+                    reportProblem(Emotion::HAPPY, "GROUND CLEAR!|Cruising FWD", 2);
+                    logMotor_("FWD ground cleared");
+                } else {
+                    st_ = NavState::IDLE;
+                }
+            }
             break;
         }
     }
@@ -973,6 +1013,7 @@ private:
     uint32_t      lastCliffAction_ = 0;
     uint32_t      lastObsEvt_ = 0;
     bool          cliffTurnPending_ = false;
+    uint8_t       cliffEscapeTries_ = 0;
     char          evtBuf_[96];
     bool          evtPending_ = false;
 };

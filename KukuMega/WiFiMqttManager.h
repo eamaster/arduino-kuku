@@ -60,7 +60,7 @@ static void debugAtTx(const char* cmd) {
 // =====================================================================
 class EspTcpClient : public Client {
 public:
-    static const uint16_t RX_RING_SIZE = 256;
+    static const uint16_t RX_RING_SIZE = 512;
 
     EspTcpClient()
         : _connected(false), _head(0), _tail(0),

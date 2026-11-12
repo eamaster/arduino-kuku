@@ -175,7 +175,7 @@ export function resolveCommand(text) {
   // 11. Servo: Center / Front (90 deg)
   if (s === "center" || s === "front" || s === "center servo" || s === "look front" || s === "look straight") {
     return {
-      payload: { v: 1, cmd: "robot", mode: "manual", action: "center" },
+      payload: { v: 1, cmd: "robot", action: "center" },
       replyText: "🎯 Servo centered forward (90° front)"
     };
   }
@@ -183,7 +183,7 @@ export function resolveCommand(text) {
   // 12. Servo: Scan / Span (180 deg front sweep, 0 to 180 deg)
   if (s === "span" || s === "scan" || s === "sweep" || s === "pan" || s === "look around") {
     return {
-      payload: { v: 1, cmd: "robot", mode: "manual", action: "span" },
+      payload: { v: 1, cmd: "robot", action: "span" },
       replyText: "📡 Initiating 180° front radar sweep (0° to 180°)"
     };
   }

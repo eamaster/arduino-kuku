@@ -728,6 +728,8 @@
           const bCenter = document.getElementById('btnCenter');
           if (bCenter) bCenter.textContent = 'Center (90°)';
           stopScanAnimation();
+          sweepAngle = 90;
+          drawRadar();
           document.getElementById('lcdBubble').textContent = 'SERVO CENTERED|Front 90 deg ready';
         }
         if (j.action === 'status' || j.status === true) {
@@ -735,6 +737,24 @@
           if (bStatus) bStatus.textContent = 'Query Status';
           const modeUpper = (j.mode || 'ONLINE').toUpperCase();
           document.getElementById('lcdBubble').textContent = `STATUS: ${modeUpper}|Speed: ${j.spd || 255}|ST: ${j.st || 'I'}`;
+          if (j.cm != null) {
+            distCenter = j.cm;
+            document.getElementById('metricDist').textContent = j.cm;
+            document.getElementById('readoutCenter').textContent = j.cm + ' cm';
+          }
+          if (j.l != null) {
+            distLeft = j.l;
+            document.getElementById('readoutLeft').textContent = j.l + ' cm';
+          }
+          if (j.r != null) {
+            distRight = j.r;
+            document.getElementById('readoutRight').textContent = j.r + ' cm';
+          }
+          if (j.spd != null) {
+            document.getElementById('speedVal').textContent = j.spd;
+            document.getElementById('speedSlider').value = j.spd;
+          }
+          if (!isScanning) drawRadar();
         }
       }
 
@@ -876,11 +896,7 @@
     }
 
     function sendAction(action) {
-      if (action === 'status') {
-        sendCommand({ v: 1, cmd: 'robot', action: 'status' });
-      } else {
-        sendCommand({ v: 1, cmd: 'robot', mode: 'manual', action: action });
-      }
+      sendCommand({ v: 1, cmd: 'robot', action: action });
     }
 
     function triggerScan() {
@@ -910,8 +926,10 @@
       document.getElementById('lcdBubble').textContent = 'SERVO CENTER|Front 90 deg|Aligned center';
       sendAction('center');
       setTimeout(() => {
-        if (bCenter) bCenter.textContent = 'Center (90°)';
-      }, 1200);
+        if (bCenter && bCenter.textContent === '⏳ Centering...') {
+          bCenter.textContent = 'Center (90°)';
+        }
+      }, 2000);
     }
 
     function queryStatus() {
@@ -920,8 +938,10 @@
       document.getElementById('lcdBubble').textContent = 'QUERY STATUS|Requesting telemetry|From Mega MCU...';
       sendAction('status');
       setTimeout(() => {
-        if (bStatus) bStatus.textContent = 'Query Status';
-      }, 1500);
+        if (bStatus && bStatus.textContent === '⏳ Querying...') {
+          bStatus.textContent = 'Query Status';
+        }
+      }, 2500);
     }
 
     function setMode(mode) {

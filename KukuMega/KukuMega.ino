@@ -383,10 +383,15 @@ static void doWifiScan(const char* reqId) {
     }
 }
 
-// Drop the bridge's duplicate deliveries: same payload within CMD_DEDUPE_MS.
-// Manual movement, drive actions and mode switches are NEVER dropped so response is instantaneous!
+// Drop the bridge's duplicate deliveries: same payload within 500 ms window.
+// Manual movement, drive actions, mode switches and robot queries are NEVER dropped so response is instantaneous!
 static bool isDuplicateCmd(const uint8_t* p, unsigned int n) {
-    if (strstr((const char*)p, "\"action\"") || strstr((const char*)p, "\"mode\"")) {
+    if (!p || n == 0 || n > 256) return false;
+    char safeBuf[128];
+    uint8_t copyLen = (n < sizeof(safeBuf) - 1) ? (uint8_t)n : (uint8_t)(sizeof(safeBuf) - 1);
+    memcpy(safeBuf, p, copyLen);
+    safeBuf[copyLen] = '\0';
+    if (strstr(safeBuf, "\"action\"") || strstr(safeBuf, "\"mode\"") || strstr(safeBuf, "\"robot\"")) {
         return false;
     }
     static uint16_t lastCrc = 0; static uint16_t lastLen = 0; static uint32_t lastMs = 0;
@@ -396,7 +401,7 @@ static bool isDuplicateCmd(const uint8_t* p, unsigned int n) {
         for (uint8_t b = 0; b < 8; b++) crc = (crc & 1) ? (crc >> 1) ^ 0xA001 : crc >> 1;
     }
     uint32_t now = millis();
-    bool dup = lastMs && crc == lastCrc && n == lastLen && now - lastMs < CMD_DEDUPE_MS;
+    bool dup = lastMs && crc == lastCrc && n == lastLen && now - lastMs < 500UL;
     lastCrc = crc; lastLen = n; lastMs = now;
     return dup;
 }
@@ -639,6 +644,10 @@ void onMqttMessage(char* topic, uint8_t* payload, unsigned int length) {
             modeChanged = true;
         }
         if (cmd.robotSpeed >= 0) nav.setSpeed((uint8_t)cmd.robotSpeed);
+        if (isStatusQuery || isStatusAction) {
+            nav.idlePing();
+            temp.sample();
+        }
         bool actOk = true;
         if (cmd.robotAction[0] && !isStatusAction) {
             actOk = nav.manualAction(cmd.robotAction,
@@ -649,7 +658,7 @@ void onMqttMessage(char* topic, uint8_t* payload, unsigned int length) {
         // Suppress redundant queued mode/manual/scan event so AT+CIPSEND runs only once!
         nav.clearPendingEvt();
         const bool hasScan = (!strcmp(cmd.robotAction, "scan") || !strcmp(cmd.robotAction, "span"));
-        char ackBuf[200];
+        char ackBuf[220];
         if (hasScan) {
             snprintf_P(ackBuf, sizeof(ackBuf),
                        PSTR("{\"v\":1,\"id\":\"%s\",\"ok\":%S,\"cmd\":\"robot\",\"evt\":\"scan\",\"on\":%S,\"mode\":\"%s\",\"st\":\"%c\",\"cm\":%u,\"l\":%u,\"c\":%u,\"r\":%u,\"action\":\"%s\"}"),
@@ -660,10 +669,11 @@ void onMqttMessage(char* topic, uint8_t* payload, unsigned int length) {
                        cmd.robotAction);
         } else {
             snprintf_P(ackBuf, sizeof(ackBuf),
-                       PSTR("{\"v\":1,\"id\":\"%s\",\"ok\":%S,\"cmd\":\"robot\",\"on\":%S,\"mode\":\"%s\",\"st\":\"%c\",\"cm\":%u,\"spd\":%u%S,\"action\":\"%s\"}"),
+                       PSTR("{\"v\":1,\"id\":\"%s\",\"ok\":%S,\"cmd\":\"robot\",\"on\":%S,\"mode\":\"%s\",\"st\":\"%c\",\"cm\":%u,\"l\":%u,\"c\":%u,\"r\":%u,\"spd\":%u%S,\"action\":\"%s\"}"),
                        cmd.id, actOk ? PSTR("true") : PSTR("false"),
                        nav.enabled() ? PSTR("true") : PSTR("false"),
                        nav.modeStr(), nav.stateChar(), (unsigned)nav.distCm(),
+                       (unsigned)nav.leftCm(), (unsigned)nav.centerCm(), (unsigned)nav.rightCm(),
                        (unsigned)nav.motors().speed(),
                        isStatusQuery ? PSTR(",\"status\":true") : PSTR(""),
                        cmd.robotAction[0] ? cmd.robotAction : "");
@@ -996,7 +1006,7 @@ void loop() {
                     Serial.println(F("[SERIAL] mtest done; robot OFF"));
                 } else if (!strcmp(sbuf, "center") || !strcmp(sbuf, "front")) {
                     Buzzer::reclaimServoPin();
-                    nav.servoCenter(360);
+                    nav.manualAction("center", 0, 0);
                     Serial.println(F("[SERIAL] servo centered at FRONT (90 deg)"));
                 } else if (!strcmp(sbuf, "span") || !strcmp(sbuf, "servo")) {
                     Buzzer::reclaimServoPin();
