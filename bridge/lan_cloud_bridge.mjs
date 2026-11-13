@@ -1,10 +1,14 @@
 /**
- * Optional bidirectional broker-to-broker forwarder (`kuku/<DEVICE_ID>/#`)
+ * Optional directional broker-to-broker forwarder (`kuku/<DEVICE_ID>/#`)
  * between a local LAN broker (`MQTT_HOST:MQTT_PORT`) and an upstream cloud/VPS
  * broker (`MQTT_CLOUD_URL`).
  *
- * Loop prevention: tracks `(direction, topic, payload)` for 15 seconds so
- * forwarded packets are never echoed back across the bridge.
+ * Loop prevention:
+ *   1. Refuses to bridge identical broker endpoints (`host:port`).
+ *   2. Uses strict directional topic routing (`telemetry/health/status/event` LAN -> Cloud,
+ *      `command` Cloud -> LAN) so cross-broker echo loops cannot occur even if another
+ *      bridge is active.
+ *   3. Deduplicates identical `(direction, topic, payload)` packets for 60s.
  */
 import mqtt from 'mqtt';
 import cfg from './config.js';
@@ -22,29 +26,47 @@ const {
 } = cfg;
 
 if (!CLOUD_URL) {
-  console.error('[LAN-CLOUD] Missing MQTT_CLOUD_URL in bridge/.env (e.g. mqtt://broker.example.com:1883).');
+  console.error('[LAN-CLOUD] Missing MQTT_CLOUD_URL in env (e.g. mqtt://broker.example.com:1883).');
+  process.exit(1);
+}
+
+function endpointKey(rawUrl) {
+  const u = new URL(rawUrl);
+  const port = u.port || (u.protocol === 'mqtts:' || u.protocol === 'wss:' ? '8883' : '1883');
+  return `${u.hostname.toLowerCase()}:${port}`;
+}
+
+if (endpointKey(LAN_URL) === endpointKey(CLOUD_URL)) {
+  console.error(`[LAN-CLOUD] Refusing self-bridge on identical endpoint ${endpointKey(LAN_URL)}.`);
   process.exit(1);
 }
 
 const T = topics(DEVICE_ID);
-const PREFIX = `${T.base}/`;
-const DEDUPE_MS = 15000;
+const DEVICE_TOPICS = [T.status, T.telemetry, T.health, T.event];
+const CONTROL_TOPICS = [T.command];
+const DEDUPE_MS = 60000;
 const recent = new Map();
 
-function remember(dir, topic, payload) {
+function isDuplicate(dir, topic, payload) {
   const key = `${dir}|${topic}|${payload}`;
-  recent.set(key, Date.now());
+  const now = Date.now();
+  const prev = recent.get(key);
+  if (prev && now - prev < DEDUPE_MS) return true;
+  recent.set(key, now);
   if (recent.size > 500) {
-    const now = Date.now();
     for (const [k, ts] of recent) {
       if (now - ts > DEDUPE_MS) recent.delete(k);
     }
   }
+  return false;
 }
 
-function seen(dir, topic, payload) {
-  const ts = recent.get(`${dir}|${topic}|${payload}`);
-  return Boolean(ts && Date.now() - ts < DEDUPE_MS);
+function forwardPacket(dir, allowedTopics, targetClient, targetOk, topic, payload, pkt) {
+  if (!targetOk || !allowedTopics.includes(topic)) return;
+  const s = payload.toString();
+  if (isDuplicate(dir, topic, s)) return;
+  targetClient.publish(topic, payload, { retain: Boolean(pkt.retain), qos: 0 });
+  console.log(`[LAN-CLOUD] ${dir} ${topic} ${s.slice(0, 60)} retain=${Boolean(pkt.retain)}`);
 }
 
 const lan = mqtt.connect(LAN_URL, {
@@ -77,13 +99,13 @@ function seedCloudFromLan() {
     password: LAN_PASS,
   });
   const got = new Set();
-  snap.on('connect', () => snap.subscribe(T.all));
+  snap.on('connect', () => snap.subscribe(DEVICE_TOPICS));
   snap.on('message', (topic, payload, pkt) => {
-    if (!pkt.retain || got.has(topic)) return;
+    if (!pkt.retain || got.has(topic) || !DEVICE_TOPICS.includes(topic)) return;
     got.add(topic);
     const s = payload.toString();
     console.log(`[LAN-CLOUD] seed ${topic} ${s.slice(0, 80)}`);
-    remember('l2c', topic, s);
+    isDuplicate('l2c', topic, s);
     cloud.publish(topic, payload, { retain: true, qos: 0 });
   });
   setTimeout(() => snap.end(true), 5000);
@@ -91,11 +113,11 @@ function seedCloudFromLan() {
 
 function subBoth() {
   if (!(lanOk && cloudOk)) return;
-  lan.subscribe(T.all, (e) =>
-    console.log(e ? `[LAN-CLOUD] lan sub err ${e.message}` : `[LAN-CLOUD] lan sub ${T.all}`)
+  lan.subscribe(DEVICE_TOPICS, (e) =>
+    console.log(e ? `[LAN-CLOUD] lan sub err ${e.message}` : `[LAN-CLOUD] lan sub device topics (${DEVICE_TOPICS.length})`)
   );
-  cloud.subscribe(T.all, (e) =>
-    console.log(e ? `[LAN-CLOUD] cloud sub err ${e.message}` : `[LAN-CLOUD] cloud sub ${T.all}`)
+  cloud.subscribe(CONTROL_TOPICS, (e) =>
+    console.log(e ? `[LAN-CLOUD] cloud sub err ${e.message}` : `[LAN-CLOUD] cloud sub control topics (${CONTROL_TOPICS.length})`)
   );
   seedCloudFromLan();
 }
@@ -107,23 +129,8 @@ cloud.on('offline', () => { cloudOk = false; console.warn('[LAN-CLOUD] cloud off
 lan.on('error', (e) => console.error('[LAN-CLOUD] lan err:', e.message));
 cloud.on('error', (e) => console.error('[LAN-CLOUD] cloud err:', e.message));
 
-lan.on('message', (topic, payload, pkt) => {
-  if (!topic.startsWith(PREFIX) || !cloudOk) return;
-  const s = payload.toString();
-  if (seen('c2l', topic, s)) return;
-  remember('l2c', topic, s);
-  cloud.publish(topic, payload, { retain: Boolean(pkt.retain), qos: 0 });
-  console.log(`[LAN-CLOUD] ->cloud ${topic} ${s.slice(0, 60)} retain=${Boolean(pkt.retain)}`);
-});
-
-cloud.on('message', (topic, payload, pkt) => {
-  if (!topic.startsWith(PREFIX) || !lanOk) return;
-  const s = payload.toString();
-  if (seen('l2c', topic, s)) return;
-  remember('c2l', topic, s);
-  lan.publish(topic, payload, { retain: Boolean(pkt.retain), qos: 0 });
-  console.log(`[LAN-CLOUD] ->lan ${topic} ${s.slice(0, 60)} retain=${Boolean(pkt.retain)}`);
-});
+lan.on('message', (topic, payload, pkt) => forwardPacket('->cloud', DEVICE_TOPICS, cloud, cloudOk, topic, payload, pkt));
+cloud.on('message', (topic, payload, pkt) => forwardPacket('->lan', CONTROL_TOPICS, lan, lanOk, topic, payload, pkt));
 
 console.log(`[LAN-CLOUD] DEVICE_ID=${DEVICE_ID}`);
-console.log(`[LAN-CLOUD] bridging ${LAN_URL} <-> ${CLOUD_URL} topic ${T.all}`);
+console.log(`[LAN-CLOUD] bridging ${LAN_URL} (device->) <-> ${CLOUD_URL} (<-cmd)`);

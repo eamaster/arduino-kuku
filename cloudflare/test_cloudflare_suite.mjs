@@ -31,10 +31,7 @@ if (!TELEGRAM_BOT_TOKEN && fs.existsSync(devVarsPath)) {
   }
 }
 
-// Fallback to provided token if not in env
-if (!TELEGRAM_BOT_TOKEN) {
-  TELEGRAM_BOT_TOKEN = "8373015741:AAFokdYpAP1VzXaX8dX9NuHShFCf3IGva90";
-}
+// Token must come from process.env.TELEGRAM_BOT_TOKEN or cloudflare/worker/.dev.vars (never hardcoded).
 
 const DEVICE_ID = "kuku-hbi1pql3a2a84p2k";
 const MQTT_WSS_URL = "wss://broker.emqx.io:8084/mqtt";
@@ -62,25 +59,29 @@ async function runTests() {
   // TEST SUITE 1: Telegram Bot API Verification
   // -------------------------------------------------------------------
   console.log("▶ [1/5] Testing Telegram Bot API Token & Connectivity...");
-  try {
-    const res = await fetch(`https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/getMe`);
-    const data = await res.json();
-    assert.strictEqual(data.ok, true, "Telegram getMe failed: " + data.description);
-    assert.strictEqual(data.result.is_bot, true, "Account is not a bot");
-    console.log(`      Bot ID: ${data.result.id}, Username: @${data.result.username}, Name: "${data.result.first_name}"`);
-    report(`Telegram Token Valid (@${data.result.username})`, true);
-  } catch (e) {
-    report("Telegram Token Valid", false, e);
-  }
+  if (!TELEGRAM_BOT_TOKEN) {
+    console.log("  ⚠️ [SKIP] TELEGRAM_BOT_TOKEN not set in env or cloudflare/worker/.dev.vars; skipping live Telegram API check.");
+  } else {
+    try {
+      const res = await fetch(`https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/getMe`);
+      const data = await res.json();
+      assert.strictEqual(data.ok, true, "Telegram getMe failed: " + data.description);
+      assert.strictEqual(data.result.is_bot, true, "Account is not a bot");
+      console.log(`      Bot ID: ${data.result.id}, Username: @${data.result.username}, Name: "${data.result.first_name}"`);
+      report(`Telegram Token Valid (@${data.result.username})`, true);
+    } catch (e) {
+      report("Telegram Token Valid", false, e);
+    }
 
-  try {
-    const res = await fetch(`https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/getWebhookInfo`);
-    const data = await res.json();
-    assert.strictEqual(data.ok, true, "Telegram getWebhookInfo failed");
-    console.log(`      Current Webhook URL: "${data.result.url || "(none/polling mode)"}"`);
-    report("Telegram Webhook Info Queried", true);
-  } catch (e) {
-    report("Telegram Webhook Info Queried", false, e);
+    try {
+      const res = await fetch(`https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/getWebhookInfo`);
+      const data = await res.json();
+      assert.strictEqual(data.ok, true, "Telegram getWebhookInfo failed");
+      console.log(`      Current Webhook URL: "${data.result.url || "(none/polling mode)"}"`);
+      report("Telegram Webhook Info Queried", true);
+    } catch (e) {
+      report("Telegram Webhook Info Queried", false, e);
+    }
   }
 
   // -------------------------------------------------------------------
