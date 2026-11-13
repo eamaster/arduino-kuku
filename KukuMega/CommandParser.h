@@ -12,7 +12,7 @@
 
 // ── Parsed command structure ──────────────────────────────────────────
 // Command type: emotion (default), temp request, or buzzer beep.
-enum class CmdType : uint8_t { EMOTION = 0, TEMP = 1, BUZZ = 2, ALERT = 3, LIGHT = 4, AUTOSLEEP = 5, SCAN = 6, SCANREPORT = 7, HEALTH = 8, WIFISCAN = 9, SAY = 10, IR = 11, ROBOT = 12 };
+enum class CmdType : uint8_t { EMOTION = 0, TEMP = 1, BUZZ = 2, ALERT = 3, LIGHT = 4, AUTOSLEEP = 5, SCAN = 6, SCANREPORT = 7, HEALTH = 8, WIFISCAN = 9, SAY = 10, IR = 11, ROBOT = 12, WIFI = 13 };
 
 struct KukuCommand {
     int     version;             // "v" field
@@ -26,13 +26,16 @@ struct KukuCommand {
     int8_t  irReact;             // ir: -1 unchanged, 0/1
     int8_t  robotOn;             // robot: -1 status/unset, 0/1 set on (compat)
     int8_t  robotMode;           // -1 unset, 0 off, 1 auto, 2 manual
-    char    robotAction[8];      // fwd|back|left|right|stop|scan|span
+    char    robotAction[8];      // fwd|back|left|right|stop|scan|span|center|status
     int16_t robotSpeed;          // -1 unset, 0..255
     uint16_t robotMs;            // timed move ms; 0 = until stop / default turns
     int8_t  pct;                 // autosleep: dark threshold %, -1 = unchanged
     uint16_t secs;               // scan: duration seconds (5..600)
     char    test[10];            // health: optional "test" (hang|nrf|lm35|ldr|espreset)
     char    text[49];            // say: speech text (sanitised by the renderer)
+    char    wifiSsid[33];        // wifi: target SSID (max 32 chars)
+    char    wifiPass[65];        // wifi: target passphrase (max 64 chars, "" for open)
+    bool    wifiReset;           // wifi: reset=true reverts to compile-time AP
     char    id[32];              // "id" field (request ID)
     Emotion emotion;             // parsed emotion
     uint32_t ttlSeconds;         // "ttl" field, 0 = none
@@ -43,7 +46,7 @@ struct KukuCommand {
 // Finds the string value of a key in JSON (tolerates whitespace/newlines).
 // Returns true and fills outVal[outLen] if found, false otherwise.
 static bool findStringVal(const char* json, const char* key,
-                          char* outVal, uint8_t outLen) {
+                          char* outVal, uint8_t outLen, bool allowEmpty = false) {
     char pat[36];
     snprintf(pat, sizeof(pat), "\"%s\"", key);
     const char* p = strstr(json, pat);
@@ -60,7 +63,7 @@ static bool findStringVal(const char* json, const char* key,
         outVal[i++] = *p++;
     }
     outVal[i] = '\0';
-    return (i > 0);
+    return (i > 0 || allowEmpty);
 }
 
 // Finds the integer value of a key in JSON (tolerates whitespace/newlines).
@@ -185,6 +188,21 @@ public:
             }
             if (strcmp_P(cmdStr, PSTR("wifiscan")) == 0) {
                 cmd.type  = CmdType::WIFISCAN;
+                cmd.valid = true;
+                return cmd;
+            }
+            if (strcmp_P(cmdStr, PSTR("wifi")) == 0) {
+                cmd.type = CmdType::WIFI;
+                bool doReset = false;
+                if (findBoolVal(buf, "reset", doReset) && doReset) {
+                    cmd.wifiReset = true;
+                    cmd.valid = true;
+                    return cmd;
+                }
+                if (!findStringVal(buf, "ssid", cmd.wifiSsid, sizeof(cmd.wifiSsid))) {
+                    return cmd;
+                }
+                findStringVal(buf, "pass", cmd.wifiPass, sizeof(cmd.wifiPass), true);
                 cmd.valid = true;
                 return cmd;
             }

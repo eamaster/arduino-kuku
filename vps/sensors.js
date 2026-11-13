@@ -118,6 +118,17 @@ if (mode === 'emotion') {
 } else if (mode === 'wifiscan') {
   payload = { v: 1, id, cmd: 'wifiscan' };
   waitMs = 18000;
+} else if (mode === 'wifi') {
+  if (!a1) {
+    console.error('usage: kuku-wifi <ssid|reset> [password]');
+    process.exit(1);
+  }
+  if (a1.toLowerCase() === 'reset') {
+    payload = { v: 1, id, cmd: 'wifi', reset: true };
+  } else {
+    payload = { v: 1, id, cmd: 'wifi', ssid: String(a1).slice(0, 32), pass: a2 != null ? String(a2).slice(0, 64) : '' };
+  }
+  waitMs = 12000;
 } else if (mode === 'autosleep') {
   const on = (a1 || '').toLowerCase();
   if (on !== 'on' && on !== 'off') {
@@ -202,7 +213,7 @@ if (mode === 'emotion') {
     process.exit(1);
   }
 } else {
-  console.error('usage: sensors.js emotion|say|temp|light|buzz|alert|autosleep|ir|robot|wifiscan|scan ...');
+  console.error('usage: sensors.js emotion|say|temp|light|buzz|alert|autosleep|ir|robot|wifiscan|wifi|scan ...');
   process.exit(1);
 }
 

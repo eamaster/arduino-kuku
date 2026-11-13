@@ -25,7 +25,10 @@ export const HELP_TEXT =
   "• `say <text>` — Show speech bubble on Nokia 5110 LCD\n" +
   "• `happy`, `sad`, `thinking`, `angry`, `surprised`, `sleeping`, `neutral` — Set face emotion\n\n" +
   "🔹 *Telemetry & Status:*\n" +
-  "• `status` or `/status` — Read obstacle distance, cliff IR & drive status";
+  "• `status` or `/status` — Read obstacle distance, cliff IR & drive status\n\n" +
+  "🔹 *Wi-Fi Access Point:*\n" +
+  "• `wifiscan` — Scan nearby 2.4 GHz Wi-Fi APs\n" +
+  "• `wifi <ssid> [password]` — Switch robot AP (or `wifi reset` for default)";
 
 export function normalizeInput(raw) {
   if (!raw) return "";
@@ -204,7 +207,42 @@ export function resolveCommand(text) {
     };
   }
 
-  // 14. Say (Speech Bubble)
+  // 14. Wi-Fi Scan / Switch AP
+  if (s === "wifiscan" || s === "wifi scan" || s === "scan wifi") {
+    return {
+      payload: { v: 1, cmd: "wifiscan" },
+      replyText: "📶 Scanning nearby 2.4 GHz Wi-Fi Access Points..."
+    };
+  }
+  if (s === "wifi reset") {
+    return {
+      payload: { v: 1, cmd: "wifi", reset: true },
+      replyText: "🔄 Resetting Kuku Wi-Fi AP to default fallback"
+    };
+  }
+  if (s.startsWith("wifi ")) {
+    const rawTrimmed = String(text).replace(/@\w+/g, "").trim().replace(/^\//, "").trim();
+    const rest = rawTrimmed.slice(4).trim();
+    let ssid = "";
+    let pass = "";
+    const quoted = rest.match(/^"([^"]{1,32})"(?:\s+"([^"]{0,64})"|\s+(\S{0,64}))?$/);
+    if (quoted) {
+      ssid = quoted[1];
+      pass = quoted[2] ?? quoted[3] ?? "";
+    } else {
+      const parts = rest.split(/\s+/);
+      ssid = (parts[0] || "").slice(0, 32);
+      pass = parts.slice(1).join(" ").slice(0, 64);
+    }
+    if (ssid) {
+      return {
+        payload: { v: 1, cmd: "wifi", ssid, pass },
+        replyText: `📶 Switching robot Wi-Fi AP to *${ssid}* (auto-fallback active)`
+      };
+    }
+  }
+
+  // 15. Say (Speech Bubble)
   if (s.startsWith("say ")) {
     const bubble = text.slice(4).trim();
     return {
@@ -213,7 +251,7 @@ export function resolveCommand(text) {
     };
   }
 
-  // 15. Emotions
+  // 16. Emotions
   const emotions = ["happy", "sad", "thinking", "angry", "surprised", "sleeping", "neutral"];
   if (emotions.includes(s)) {
     return {

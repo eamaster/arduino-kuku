@@ -12,6 +12,10 @@
 #define SETTINGS_MAGIC        0x4B55      // "KU"
 #define SETTINGS_VERSION      3     // v3: ground-IR; force irReact=0 (no laugh)
 
+#define EEPROM_WIFI_ADDR      0x40
+#define WIFI_CREDS_MAGIC      0x5749      // "WI"
+#define WIFI_CREDS_VERSION    1
+
 struct KukuSettings {
     int8_t  alertC;          // temperature alert threshold, C (0..100)
     uint8_t autoSleepOn;     // 0/1
@@ -24,10 +28,36 @@ struct KukuSettings {
 };
 static const uint8_t SETTINGS_V1_SIZE = 4;
 
+struct KukuWifiCreds {
+    char ssid[33];
+    char pass[65];
+};
+
 static uint8_t settingsCrc8(const uint8_t* p, uint8_t n) {
     uint8_t c = 0;
     while (n--) { c ^= *p++; for (uint8_t i = 0; i < 8; i++) c = (c & 0x80) ? (c << 1) ^ 0x07 : c << 1; }
     return c;
+}
+
+static uint16_t g_eepromWrites = 0;          // bytes physically written this boot
+
+static bool eepromReadBlock(uint16_t addr, uint16_t magic, uint8_t ver, uint8_t* out, uint8_t n) {
+    uint16_t m = EEPROM.read(addr) | (EEPROM.read(addr + 1) << 8);
+    if (m != magic || EEPROM.read(addr + 2) != ver) return false;
+    for (uint8_t i = 0; i < n; i++) out[i] = EEPROM.read(addr + 3 + i);
+    return settingsCrc8(out, n) == EEPROM.read(addr + 3 + n);
+}
+
+static void eepromWriteBlock(uint16_t addr, uint16_t magic, uint8_t ver, const uint8_t* p, uint8_t n) {
+    uint8_t hdr[3] = { (uint8_t)(magic & 0xFF), (uint8_t)(magic >> 8), ver };
+    for (uint8_t i = 0; i < 3; i++) {
+        if (EEPROM.read(addr + i) != hdr[i]) { EEPROM.write(addr + i, hdr[i]); g_eepromWrites++; }
+    }
+    for (uint8_t i = 0; i < n; i++) {
+        if (EEPROM.read(addr + 3 + i) != p[i]) { EEPROM.write(addr + 3 + i, p[i]); g_eepromWrites++; }
+    }
+    uint8_t crc = settingsCrc8(p, n);
+    if (EEPROM.read(addr + 3 + n) != crc) { EEPROM.write(addr + 3 + n, crc); g_eepromWrites++; }
 }
 
 // Returns true if a valid block was read into s (else s is untouched).
@@ -48,15 +78,31 @@ static bool settingsLoad(KukuSettings& s) {
     return true;
 }
 
-static uint16_t g_eepromWrites = 0;          // bytes physically written this boot
-
 static void settingsSave(const KukuSettings& s) {
-    const uint8_t* p = (const uint8_t*)&s;
-    uint8_t blk[3 + sizeof(KukuSettings) + 1];
-    blk[0] = SETTINGS_MAGIC & 0xFF; blk[1] = SETTINGS_MAGIC >> 8; blk[2] = SETTINGS_VERSION;
-    memcpy(blk + 3, p, sizeof(s));
-    blk[3 + sizeof(s)] = settingsCrc8(p, sizeof(s));
-    for (uint8_t i = 0; i < sizeof(blk); i++) {
-        if (EEPROM.read(EEPROM_SETTINGS_ADDR + i) != blk[i]) { EEPROM.write(EEPROM_SETTINGS_ADDR + i, blk[i]); g_eepromWrites++; }
-    }
+    eepromWriteBlock(EEPROM_SETTINGS_ADDR, SETTINGS_MAGIC, SETTINGS_VERSION,
+                     (const uint8_t*)&s, (uint8_t)sizeof(s));
+}
+
+static bool wifiCredsLoad(KukuWifiCreds& w) {
+    KukuWifiCreds t;
+    if (!eepromReadBlock(EEPROM_WIFI_ADDR, WIFI_CREDS_MAGIC, WIFI_CREDS_VERSION,
+                         (uint8_t*)&t, (uint8_t)sizeof(t))) return false;
+    t.ssid[sizeof(t.ssid) - 1] = '\0';
+    t.pass[sizeof(t.pass) - 1] = '\0';
+    if (t.ssid[0] == '\0') return false;
+    w = t;
+    return true;
+}
+
+static void wifiCredsSave(const char* ssid, const char* pass) {
+    KukuWifiCreds w;
+    memset(&w, 0, sizeof(w));
+    strncpy(w.ssid, ssid ? ssid : "", sizeof(w.ssid) - 1);
+    strncpy(w.pass, pass ? pass : "", sizeof(w.pass) - 1);
+    eepromWriteBlock(EEPROM_WIFI_ADDR, WIFI_CREDS_MAGIC, WIFI_CREDS_VERSION,
+                     (const uint8_t*)&w, (uint8_t)sizeof(w));
+}
+
+static void wifiCredsClear() {
+    if (EEPROM.read(EEPROM_WIFI_ADDR) != 0xFF) { EEPROM.write(EEPROM_WIFI_ADDR, 0xFF); g_eepromWrites++; }
 }

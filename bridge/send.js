@@ -35,6 +35,7 @@ Usage:
   node send.js ir [status|on|off] [sens 1..6] [react on|off] [test carrier|led|stop]
   node send.js health [hang|espreset|nrf|lm35|ldr]
   node send.js wifiscan
+  node send.js wifi <ssid|reset> [pass]
   node send.js scan <on|off> [secs]
   node send.js scanreport
   node send.js raw '<json>'
@@ -165,6 +166,14 @@ if (sub === 'emotion') {
   payload = { v: CMD_VERSION, id: reqId, cmd: 'wifiscan' };
   timeoutMs = 18000;
   multiPart = 'wifiscan';
+} else if (sub === 'wifi') {
+  const ssid = args[1];
+  if (!ssid) printUsage(1);
+  if (ssid.toLowerCase() === 'reset') {
+    payload = { v: CMD_VERSION, id: reqId, cmd: 'wifi', reset: true };
+  } else {
+    payload = { v: CMD_VERSION, id: reqId, cmd: 'wifi', ssid: String(ssid).slice(0, 32), pass: args[2] != null ? String(args[2]).slice(0, 64) : '' };
+  }
 } else if (sub === 'scan') {
   const mode = (args[1] || 'on').toLowerCase();
   if (mode !== 'on' && mode !== 'off') printUsage(1);

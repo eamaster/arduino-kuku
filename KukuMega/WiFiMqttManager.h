@@ -22,6 +22,7 @@
 #include <PubSubClient.h>
 #include "config.h"
 #include "secrets.h"
+#include "Settings.h"
 #include "Health.h"   // kukuFeed(), g_espLastRxMs
 // Optional: keep servo pulses alive during blocking AT waits (defined in sketch).
 void kukuNetIdle();
@@ -424,6 +425,15 @@ public:
     }
 
     void begin() {
+        sanitizeField(WIFI_SSID, activeSsid_, sizeof(activeSsid_));
+        sanitizeField(WIFI_PASSWORD, activePass_, sizeof(activePass_));
+        sanitizeField(WIFI_SSID, fallbackSsid_, sizeof(fallbackSsid_));
+        sanitizeField(WIFI_PASSWORD, fallbackPass_, sizeof(fallbackPass_));
+        KukuWifiCreds saved;
+        if (wifiCredsLoad(saved)) {
+            sanitizeField(saved.ssid, activeSsid_, sizeof(activeSsid_));
+            sanitizeField(saved.pass, activePass_, sizeof(activePass_));
+        }
         initEsp();
         mqttClient.setServer(MQTT_HOST, MQTT_PORT);
         mqttClient.setCallback(onMqttMessage);
@@ -433,6 +443,7 @@ public:
 
 #if DEBUG_ENABLED
         Serial.println(F("[NET] WiFiMqttManager begin (raw AT mode)"));
+        Serial.print(F("[NET] Target SSID: ")); Serial.println(activeSsid_);
         Serial.print(F("[NET] Cmd:       ")); Serial.println(topicCmd);
         Serial.print(F("[NET] Status:    ")); Serial.println(topicStatus);
         Serial.print(F("[NET] Event:     ")); Serial.println(topicEvent);
@@ -576,6 +587,38 @@ public:
     uint32_t     wifiUpMs()         const { return wifiUpMs_; }
     bool         isMqttConnected()  const { return mqttConnected_; }
     uint8_t      wifiChannel()      const { return wifiCh_; }   // 0 = unknown
+    const char*  currentSsid()      const { return activeSsid_; }
+    int8_t       consumeWifiNotice() {
+        int8_t n = wifiNotice_;
+        wifiNotice_ = 0;
+        return n;
+    }
+    void         switchWifi(const char* ssid, const char* pass, bool persistOnSuccess = true) {
+        if (!ssid || !ssid[0]) return;
+        if (activeSsid_[0]) {
+            strncpy(fallbackSsid_, activeSsid_, sizeof(fallbackSsid_) - 1);
+            fallbackSsid_[sizeof(fallbackSsid_) - 1] = '\0';
+            strncpy(fallbackPass_, activePass_, sizeof(fallbackPass_) - 1);
+            fallbackPass_[sizeof(fallbackPass_) - 1] = '\0';
+        }
+        sanitizeField(ssid, activeSsid_, sizeof(activeSsid_));
+        sanitizeField(pass ? pass : "", activePass_, sizeof(activePass_));
+        pendingWifiVerify_ = persistOnSuccess;
+        wifiFailStreak_ = 0;
+        wifiNotice_ = 0;
+        wifiUpMs_ = 0;
+        rssi_ = 0;
+        wifiCh_ = 0;
+        tcpClient.abort();
+        mqttConnected_ = false;
+        subOk_ = false;
+        Serial2.print(F("AT+CWQAP\r\n"));
+        delay(150);
+        while (Serial2.available()) Serial2.read();
+        wmState = WM_WIFI_CONNECTING;
+        backoffMs = RECONNECT_BASE_MS;
+        nextAttemptMs = millis() + 200UL;
+    }
     const char*  getTopicCmd()      const { return topicCmd; }
     const char*  getTopicStatus()   const { return topicStatus; }
     const char*  getTopicEvent()    const { return topicEvent; }
@@ -588,6 +631,24 @@ private:
     uint32_t     backoffMs;
     bool         mqttConnected_;
     uint8_t      wifiCh_ = 0;
+    char         activeSsid_[33]   = {0};
+    char         activePass_[65]   = {0};
+    char         fallbackSsid_[33] = {0};
+    char         fallbackPass_[65] = {0};
+    bool         pendingWifiVerify_ = false;
+    uint8_t      wifiFailStreak_    = 0;
+    int8_t       wifiNotice_        = 0;
+
+    static void sanitizeField(const char* src, char* dst, size_t cap) {
+        size_t j = 0;
+        if (src) {
+            for (size_t i = 0; src[i] && j + 1 < cap; i++) {
+                char c = src[i];
+                if (c >= 0x20 && c <= 0x7E && c != '"' && c != '\\') dst[j++] = c;
+            }
+        }
+        dst[j] = '\0';
+    }
 
     char topicCmd   [TOPIC_BUF_LEN];
     char topicStatus[TOPIC_BUF_LEN];
@@ -676,6 +737,11 @@ private:
         // Associated: +CWJAP:"ssid",...   Disassociated: No AP
         bool up = (strstr(resp, "+CWJAP:") != nullptr) &&
                   (strstr(resp, "No AP") == nullptr);
+        if (up && activeSsid_[0]) {
+            char expectedPat[40];
+            snprintf(expectedPat, sizeof(expectedPat), "\"%s\"", activeSsid_);
+            if (strstr(resp, expectedPat) == nullptr) up = false;
+        }
         // +CWJAP:"ssid","bssid",<channel>,<rssi> -> remember AP channel.
         if (up) {
             const char* p = strstr(resp, "+CWJAP:");
@@ -765,33 +831,62 @@ private:
     // ── Join Wi-Fi using AT+CWJAP ──────────────────────────────────────
     void doJoinWifi() {
 #if DEBUG_ENABLED
-        Serial.println(F("[NET] Joining Wi-Fi"));
+        Serial.print(F("[NET] Joining Wi-Fi: "));
+        Serial.println(activeSsid_);
 #endif
         // If already associated to the target SSID, skip rejoin.
-        if (isWifiStillUp()) {
+        if (!pendingWifiVerify_ && isWifiStillUp()) {
             printStationIp();
             wmState   = WM_WIFI_CONNECTED; markWifiUp();
             backoffMs = RECONNECT_BASE_MS;
             return;
         }
 
-        char cmd[80];
+        char cmd[128];
         snprintf(cmd, sizeof(cmd),
-                 "AT+CWJAP=\"%s\",\"%s\"", WIFI_SSID, WIFI_PASSWORD);
+                 "AT+CWJAP=\"%s\",\"%s\"", activeSsid_, activePass_);
 
         // AT+CWJAP response: WIFI CONNECTED\r\nWIFI GOT IP\r\n\r\nOK  (or FAIL)
         bool ok = sendAt(cmd, AT_WIFI_MS, "GOT IP");
         if (ok) {
+            isWifiStillUp(); // refresh channel + RSSI for the joined AP
             printStationIp();
 #if DEBUG_ENABLED
             Serial.println(F("[NET] Wi-Fi connected"));
 #endif
+            wifiFailStreak_ = 0;
+            if (pendingWifiVerify_) {
+                wifiCredsSave(activeSsid_, activePass_);
+                pendingWifiVerify_ = false;
+                wifiNotice_ = 1;
+            }
             wmState   = WM_WIFI_CONNECTED; markWifiUp();
             backoffMs = RECONNECT_BASE_MS;
         } else {
 #if DEBUG_ENABLED
             Serial.println(F("[NET] Wi-Fi join failed"));
 #endif
+            wifiFailStreak_++;
+            // Safe fallback if a newly requested AP fails 3 attempts: restore previous or compile-time AP
+            if (pendingWifiVerify_ && wifiFailStreak_ >= 3) {
+                if (fallbackSsid_[0] && strcmp(activeSsid_, fallbackSsid_) != 0) {
+                    strncpy(activeSsid_, fallbackSsid_, sizeof(activeSsid_) - 1);
+                    activeSsid_[sizeof(activeSsid_) - 1] = '\0';
+                    strncpy(activePass_, fallbackPass_, sizeof(activePass_) - 1);
+                    activePass_[sizeof(activePass_) - 1] = '\0';
+                } else {
+                    sanitizeField(WIFI_SSID, activeSsid_, sizeof(activeSsid_));
+                    sanitizeField(WIFI_PASSWORD, activePass_, sizeof(activePass_));
+                }
+                pendingWifiVerify_ = false;
+                wifiFailStreak_ = 0;
+                wifiNotice_ = -1;
+                backoffMs = RECONNECT_BASE_MS;
+#if DEBUG_ENABLED
+                Serial.print(F("[NET] Reverting Wi-Fi AP to fallback: "));
+                Serial.println(activeSsid_);
+#endif
+            }
             doScheduleRetry();
         }
     }

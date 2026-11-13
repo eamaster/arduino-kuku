@@ -23,7 +23,7 @@ SKILL_FILE="${KUKU_SKILL_FILE:-$HOME/.openclaw/skills/kuku-sensors/SKILL.md}"
 BACKUP_DIR="/tmp/kuku-bridge-backup-$(date +%Y%m%d-%H%M%S)"
 
 mkdir -p "$BACKUP_DIR"
-for f in health-notify.js sensors.js send.js kuku-robot kuku-fwd kuku-back kuku-left kuku-right kuku-span kuku-stop-motors kuku-us-scan kuku-say kuku-emotion kuku-buzz kuku-center kuku-front; do
+for f in health-notify.js sensors.js send.js kuku-robot kuku-fwd kuku-back kuku-left kuku-right kuku-span kuku-stop-motors kuku-us-scan kuku-say kuku-emotion kuku-buzz kuku-center kuku-front kuku-wifiscan kuku-wifi; do
   [ -f "$BRIDGE_DIR/$f" ] && cp "$BRIDGE_DIR/$f" "$BACKUP_DIR/"
 done
 [ -f "$SKILL_FILE" ] && cp "$SKILL_FILE" "$BACKUP_DIR/"
@@ -67,6 +67,13 @@ set -euo pipefail
 cd "$(dirname "$(readlink -f "$0")")" && exec node sensors.js wifiscan "$@"
 EOF
 chmod 0755 "$BRIDGE_DIR/kuku-wifiscan"
+
+cat > "$BRIDGE_DIR/kuku-wifi" <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$(readlink -f "$0")")" && exec node sensors.js wifi "$@"
+EOF
+chmod 0755 "$BRIDGE_DIR/kuku-wifi"
 
 cat > "$BRIDGE_DIR/kuku-emotion" <<'EOF'
 #!/usr/bin/env bash

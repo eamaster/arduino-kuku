@@ -28,7 +28,7 @@ const MQTT_CLOUD_PASSWORD = process.env.MQTT_CLOUD_PASSWORD || undefined;
 const DEVICE_ID = (process.env.DEVICE_ID || 'mega1280-kuku-01').trim();
 const TOPIC_PREFIX = 'kuku';
 const CMD_VERSION = 1;
-const CMD_MAX_BYTES = 160;
+const CMD_MAX_BYTES = 224;
 
 const VALID_EMOTIONS = Object.freeze([
   'neutral',

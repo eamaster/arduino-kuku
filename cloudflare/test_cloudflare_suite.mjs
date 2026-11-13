@@ -110,6 +110,9 @@ async function runTests() {
     { input: "front", expectedCmd: "robot", action: "center" },
     { input: "speed 240", expectedCmd: "robot", speed: 240 },
     { input: "status", expectedCmd: "robot" },
+    { input: "wifiscan", expectedCmd: "wifiscan" },
+    { input: "wifi \"MyHomeWiFi\" \"Secret123\"", expectedCmd: "wifi", ssid: "MyHomeWiFi", pass: "Secret123" },
+    { input: "wifi reset", expectedCmd: "wifi", reset: true },
     { input: "say Ready to roll", expectedCmd: "say", text: "Ready to roll" },
     { input: "happy", emotion: "happy" },
     { input: "thinking", emotion: "thinking" },
@@ -135,6 +138,9 @@ async function runTests() {
         if (tc.speed != null) assert.strictEqual(res.payload.speed, tc.speed);
         if (tc.emotion) assert.strictEqual(res.payload.emotion, tc.emotion);
         if (tc.text) assert.strictEqual(res.payload.text, tc.text);
+        if (tc.ssid) assert.strictEqual(res.payload.ssid, tc.ssid);
+        if (tc.pass != null) assert.strictEqual(res.payload.pass, tc.pass);
+        if (tc.reset) assert.strictEqual(res.payload.reset, true);
       }
       report(`Command "${tc.input}" -> valid payload`, true);
     } catch (e) {
@@ -286,15 +292,29 @@ async function runTests() {
       "metricLight",
       "settingsModal",
       "cfgDeviceId",
-      "cfgBrokerUrl"
+      "cfgBrokerUrl",
+      "btnWifiScan",
+      "wifiApList",
+      "wifiSsidInput",
+      "wifiPassInput",
+      "btnWifiConnect",
+      "btnWifiReset",
+      "handVideo",
+      "handCanvas",
+      "btnHandCamToggle",
+      "btnHandFlipCam",
+      "btnHandArm",
+      "schemePostureBtn",
+      "schemePositionBtn"
     ];
 
     for (const id of requiredIds) {
       assert.ok(html.includes(`id="${id}"`), `Missing required element ID="${id}" in dashboard`);
     }
 
-    // Verify MQTT.js script inclusion
+    // Verify MQTT.js script & MediaPipe HandLandmarker integration
     assert.ok(html.includes("mqtt.min.js"), "Dashboard must include MQTT.js library");
+    assert.ok(html.includes("@mediapipe/tasks-vision"), "Dashboard must include MediaPipe HandLandmarker");
 
     // Verify Radar drawing logic
     assert.ok(html.includes("drawRadar"), "Dashboard must contain drawRadar() logic");

@@ -375,8 +375,8 @@ static void doWifiScan(const char* reqId) {
                               i % PER ? "," : "", apList[i].ssid, apList[i].ch, apList[i].rssi, apList[i].ecn);
         len += snprintf_P(hbuf + len, cap - len, PSTR("]"));
         if (part == parts - 1)
-            len += snprintf_P(hbuf + len, cap - len, PSTR(",\"seen\":%u,\"ms\":%u,\"home\":[\"%S\",%u,%d]"),
-                              apSeen, ms, PSTR(WIFI_SSID), net.wifiChannel(), net.rssi());
+            len += snprintf_P(hbuf + len, cap - len, PSTR(",\"seen\":%u,\"ms\":%u,\"home\":[\"%s\",%u,%d]"),
+                              apSeen, ms, net.currentSsid(), net.wifiChannel(), net.rssi());
         snprintf_P(hbuf + len, cap - len, PSTR("}"));
         net.publishEvent(hbuf);
         net.loop();                                 // keep MQTT serviced between chunks
@@ -429,10 +429,10 @@ static void saveSettings() {          // byte-compare writes: no-op if unchanged
 static void publishTelemetry() {
     char t[10];
     temp.format(t, sizeof(t));
-    char buf[230];
+    char buf[280];
     int n = snprintf_P(buf, sizeof(buf),
-               PSTR("{\"v\":1,\"id\":\"%s\",\"tempC\":%s,\"lightPct\":%u,\"light\":%u,\"lightRaw\":%u"),
-               DEVICE_ID, t, temp.lightPct(), temp.lightPct(), temp.lightRaw());
+               PSTR("{\"v\":1,\"id\":\"%s\",\"tempC\":%s,\"lightPct\":%u,\"light\":%u,\"lightRaw\":%u,\"ssid\":\"%s\",\"rssi\":%d"),
+               DEVICE_ID, t, temp.lightPct(), temp.lightPct(), temp.lightRaw(), net.currentSsid(), (int)net.rssi());
 #if ROBOT_ENABLED
     n += snprintf_P(buf + n, sizeof(buf) - n,
                PSTR(",\"cm\":%u,\"dist\":%u,\"l\":%u,\"c\":%u,\"r\":%u,\"mode\":\"%s\",\"st\":\"%c\",\"ir\":%u,\"cliff\":%u,\"hole\":%u,\"pwm\":%u"),
@@ -581,6 +581,31 @@ void onMqttMessage(char* topic, uint8_t* payload, unsigned int length) {
         }
 #endif
         doWifiScan(cmd.id);
+        return;
+    }
+    if (cmd.type == CmdType::WIFI) {
+#if SCANNER_ENABLED
+        if (scanner.isActive()) {
+            char b[96];
+            snprintf_P(b, sizeof(b), PSTR("{\"v\":1,\"id\":\"%s\",\"ok\":false,\"cmd\":\"wifi\",\"err\":\"busy\"}"), cmd.id);
+            net.publishEvent(b);
+            return;
+        }
+#endif
+        const char* nextSsid = cmd.wifiReset ? WIFI_SSID : cmd.wifiSsid;
+        const char* nextPass = cmd.wifiReset ? WIFI_PASSWORD : cmd.wifiPass;
+        if (cmd.wifiReset) wifiCredsClear();
+        char b[128];
+        snprintf_P(b, sizeof(b),
+                   PSTR("{\"v\":1,\"id\":\"%s\",\"ok\":true,\"cmd\":\"wifi\",\"evt\":\"switching\",\"ssid\":\"%s\",\"reset\":%S}"),
+                   cmd.id, nextSsid, cmd.wifiReset ? PSTR("true") : PSTR("false"));
+        net.publishEvent(b);
+        net.loop();
+        delay(80);
+        char msgBuf[48];
+        snprintf_P(msgBuf, sizeof(msgBuf), PSTR("WIFI SWITCH|%s"), nextSsid);
+        display.say(msgBuf, 6);
+        net.switchWifi(nextSsid, nextPass, !cmd.wifiReset);
         return;
     }
     if (cmd.type == CmdType::HEALTH) {
@@ -1164,6 +1189,16 @@ void loop() {
         if (nowConnected && !prevConnected) {
             state.onMqttConnected();
             if (net.subscribedOk()) pendingReady = true;      // ready / reconnected
+            int8_t wn = net.consumeWifiNotice();
+            if (wn != 0) {
+                char wb[112];
+                snprintf_P(wb, sizeof(wb),
+                           PSTR("{\"v\":1,\"cmd\":\"wifi\",\"evt\":\"%S\",\"ok\":%S,\"ssid\":\"%s\"}"),
+                           wn > 0 ? PSTR("connected") : PSTR("fallback"),
+                           wn > 0 ? PSTR("true") : PSTR("false"),
+                           net.currentSsid());
+                net.publishEvent(wb);
+            }
             lastHbMs = now;
             lastTelemetryMs = now - TELEMETRY_INTERVAL_MS;   // send soon after connect
             display.drawEmotion(state.displayEmotion());

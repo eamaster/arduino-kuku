@@ -384,6 +384,121 @@
     .btn-save { background: var(--teal); color: #fff; border: none; }
     .btn-cancel { background: transparent; color: var(--text-muted); border: 1px solid var(--panel-border); }
 
+    /* Wi-Fi AP Manager */
+    .wifi-input-row {
+      display: flex;
+      gap: 8px;
+      align-items: center;
+    }
+    .wifi-input {
+      background: #0f1722;
+      border: 1px solid var(--panel-border);
+      color: #fff;
+      padding: 9px 11px;
+      border-radius: 6px;
+      font-size: 0.9rem;
+      width: 100%;
+    }
+    .wifi-input:focus {
+      outline: none;
+      border-color: var(--teal-light);
+    }
+    .ap-list {
+      max-height: 170px;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      background: #0d151f;
+      border: 1px solid var(--panel-border);
+      border-radius: 8px;
+      padding: 8px;
+    }
+    .ap-item {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 7px 10px;
+      border-radius: 6px;
+      background: rgba(255,255,255,0.03);
+      border: 1px solid transparent;
+      cursor: pointer;
+      font-size: 0.85rem;
+      transition: all 0.15s;
+    }
+    .ap-item:hover, .ap-item.selected {
+      background: rgba(0, 180, 216, 0.14);
+      border-color: var(--teal-light);
+    }
+    .ap-meta {
+      font-family: monospace;
+      font-size: 0.78rem;
+      color: var(--text-muted);
+    }
+
+    /* Hand Gesture Camera */
+    .hand-cam-wrap {
+      position: relative;
+      width: 100%;
+      aspect-ratio: 4 / 3;
+      max-height: 290px;
+      background: #090f16;
+      border: 1px solid var(--panel-border);
+      border-radius: 10px;
+      overflow: hidden;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .hand-cam-wrap video,
+    .hand-cam-wrap canvas {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+    }
+    .hand-cam-wrap.mirrored video,
+    .hand-cam-wrap.mirrored canvas {
+      transform: scaleX(-1);
+    }
+    .hand-placeholder {
+      text-align: center;
+      color: var(--text-muted);
+      font-size: 0.85rem;
+      padding: 16px;
+      z-index: 2;
+    }
+    .gesture-hud {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      background: rgba(255,255,255,0.03);
+      border: 1px solid var(--panel-border);
+      border-radius: 8px;
+      padding: 8px 12px;
+      font-size: 0.85rem;
+    }
+    .gesture-pill {
+      padding: 4px 10px;
+      border-radius: 6px;
+      font-weight: 700;
+      font-size: 0.85rem;
+      background: rgba(0, 128, 128, 0.2);
+      color: var(--teal-light);
+    }
+    .gesture-legend {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 6px;
+      font-size: 0.78rem;
+      color: var(--text-muted);
+      background: rgba(0,0,0,0.2);
+      border-radius: 8px;
+      padding: 8px 10px;
+    }
+
     footer {
       border-top: 1px solid var(--panel-border);
       padding: 12px 20px;
@@ -546,6 +661,84 @@
           <div class="metric-label">Motor PWM OCR</div>
           <div class="metric-value"><span id="metricPwm">255 / 255</span></div>
         </div>
+
+        <div class="metric-card">
+          <div class="metric-label">Wi-Fi AP / RSSI</div>
+          <div class="metric-value" style="font-size:1rem;"><span id="metricWifiSsid">--</span> <small id="metricWifiRssi" style="font-size:0.8rem; color:var(--text-muted);"></small></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 5. Wi-Fi Access Point Manager -->
+    <div class="card">
+      <div class="card-title">
+        <span>📶 Wi-Fi Access Point (AP) Manager</span>
+        <button class="settings-btn" id="btnWifiScan" style="padding:4px 10px;" onclick="requestWifiScan()">Scan APs</button>
+      </div>
+
+      <div class="gesture-hud">
+        <span>Active AP: <strong id="wifiCurrentSsid" style="color:var(--teal-light);">--</strong></span>
+        <span id="wifiSwitchStatus" class="ap-meta">Ready</span>
+      </div>
+
+      <div class="ap-list" id="wifiApList">
+        <div class="ap-meta" style="text-align:center; padding:14px 4px;">Click "Scan APs" to list nearby 2.4 GHz networks or type SSID below.</div>
+      </div>
+
+      <div style="display:flex; flex-direction:column; gap:8px;">
+        <input type="text" class="wifi-input" id="wifiSsidInput" maxlength="32" placeholder="Target Wi-Fi SSID (2.4 GHz)">
+        <div class="wifi-input-row">
+          <input type="password" class="wifi-input" id="wifiPassInput" maxlength="64" placeholder="Wi-Fi Password (leave empty if open)">
+          <button class="settings-btn" type="button" id="btnToggleWifiPass" onclick="toggleWifiPass()" title="Show/Hide Password">👁️</button>
+        </div>
+      </div>
+
+      <div class="btn-group">
+        <button id="btnWifiConnect" onclick="applyWifiSwitch()">Connect & Save AP</button>
+        <button id="btnWifiReset" onclick="resetWifiDefault()">Default Fallback AP</button>
+      </div>
+      <div class="ap-meta">Reverts automatically to previous AP after 3 failed join attempts.</div>
+    </div>
+
+    <!-- 6. Hand & Finger Gesture Manual Control (Webcam / Phone Camera) -->
+    <div class="card">
+      <div class="card-title">
+        <span>🖐️ Hand & Finger Gesture Control</span>
+        <span id="handModelStatus" class="ap-meta">Camera Off</span>
+      </div>
+
+      <div class="btn-group">
+        <button id="btnHandCamToggle" onclick="toggleHandCamera()">Start Camera</button>
+        <button id="btnHandFlipCam" onclick="flipHandCamera()">Flip Cam</button>
+        <button id="btnHandArm" onclick="toggleHandArm()">Arm Drive: OFF</button>
+      </div>
+
+      <div class="btn-group">
+        <button id="schemePostureBtn" class="active-mode" onclick="setGestureScheme('posture')">Posture (Fingers)</button>
+        <button id="schemePositionBtn" onclick="setGestureScheme('position')">Position (Zones)</button>
+      </div>
+
+      <div class="hand-cam-wrap mirrored" id="handCamWrap">
+        <video id="handVideo" playsinline autoplay muted></video>
+        <canvas id="handCanvas"></canvas>
+        <div class="hand-placeholder" id="handPlaceholder">
+          Enable webcam or phone camera to drive Kuku with real-time MediaPipe hand & finger tracking.
+        </div>
+      </div>
+
+      <div class="gesture-hud">
+        <span>Fingers: <strong id="handFingerCount">-</strong></span>
+        <span id="handGestureBadge" class="gesture-pill">IDLE</span>
+        <span class="ap-meta" id="handTargetCmd">cmd: none</span>
+      </div>
+
+      <div class="gesture-legend" id="gestureLegend">
+        <div>✊ <b>0 Fingers (Fist):</b> STOP</div>
+        <div>☝️ <b>1 Finger (Index):</b> FWD</div>
+        <div>✌️ <b>2 Fingers:</b> LEFT</div>
+        <div>🤟 <b>3 Fingers:</b> RIGHT</div>
+        <div>🖐️ <b>4–5 Fingers (Palm):</b> BACK</div>
+        <div>🤘 <b>Horns (Idx+Pinky):</b> SCAN</div>
       </div>
     </div>
 
@@ -597,7 +790,7 @@
     const config = {
       deviceId: localStorage.getItem('kuku_deviceId') || 'kuku-hbi1pql3a2a84p2k',
       brokerUrl: localStorage.getItem('kuku_brokerUrl') || 'wss://broker.emqx.io:8084/mqtt',
-      workerUrl: localStorage.getItem('kuku_workerUrl') || ''
+      workerUrl: localStorage.getItem('kuku_workerUrl') || 'https://kuku-controller.smah0085.workers.dev'
     };
 
     let client = null;
@@ -824,6 +1017,17 @@
       }
       if (j.text) {
         document.getElementById('lcdBubble').textContent = j.text.replace(/\|/g, '\n');
+      }
+
+      // 11. Active Wi-Fi AP Telemetry, Scan Results & Switch Events
+      if (j.ssid) {
+        updateActiveWifiDisplay(j.ssid, j.rssi);
+      }
+      if (j.wifiscan === 'aps') {
+        handleWifiScanChunk(j);
+      }
+      if (j.cmd === 'wifi') {
+        handleWifiSwitchEvent(j);
       }
     }
 
@@ -1165,6 +1369,487 @@
       localStorage.setItem('kuku_workerUrl', config.workerUrl);
       closeSettings();
       connectMqtt();
+    }
+
+    // --- Wi-Fi Access Point Manager ---
+    let activeWifiSsid = '';
+    const wifiScanBuffer = { reqId: null, parts: new Map(), of: 0 };
+    let lastScannedAps = [];
+    let wifiScanTimer = null;
+
+    function updateActiveWifiDisplay(ssid, rssi) {
+      if (ssid) activeWifiSsid = String(ssid);
+      const curEl = document.getElementById('wifiCurrentSsid');
+      const metricEl = document.getElementById('metricWifiSsid');
+      const rssiEl = document.getElementById('metricWifiRssi');
+      if (curEl) curEl.textContent = activeWifiSsid || '--';
+      if (metricEl) metricEl.textContent = activeWifiSsid || '--';
+      if (rssiEl) rssiEl.textContent = (rssi != null && Number(rssi) !== 0) ? `(${rssi} dBm)` : '';
+    }
+
+    function requestWifiScan() {
+      const btn = document.getElementById('btnWifiScan');
+      const st = document.getElementById('wifiSwitchStatus');
+      const reqId = 'ws-' + Date.now().toString(36);
+      wifiScanBuffer.reqId = reqId;
+      wifiScanBuffer.parts.clear();
+      wifiScanBuffer.of = 0;
+      if (btn) btn.textContent = '⏳ Scanning...';
+      if (st) st.textContent = 'Scanning 2.4 GHz APs...';
+      sendCommand({ v: 1, id: reqId, cmd: 'wifiscan' });
+      if (wifiScanTimer) clearTimeout(wifiScanTimer);
+      wifiScanTimer = setTimeout(() => {
+        if (btn && btn.textContent.includes('Scanning')) btn.textContent = 'Scan APs';
+        if (st && st.textContent.includes('Scanning')) st.textContent = 'Scan timed out';
+      }, 15000);
+    }
+
+    function handleWifiScanChunk(j) {
+      const btn = document.getElementById('btnWifiScan');
+      const st = document.getElementById('wifiSwitchStatus');
+      if (j.ok === false) {
+        if (wifiScanTimer) clearTimeout(wifiScanTimer);
+        if (btn) btn.textContent = 'Scan APs';
+        if (st) st.textContent = 'Busy scanning';
+        return;
+      }
+      if (j.home && Array.isArray(j.home)) {
+        updateActiveWifiDisplay(j.home[0], j.home[2]);
+      }
+      const part = Number(j.part || 1);
+      const of = Number(j.of || 1);
+      wifiScanBuffer.of = of;
+      wifiScanBuffer.parts.set(part, Array.isArray(j.aps) ? j.aps : []);
+      if (wifiScanBuffer.parts.size >= of) {
+        if (wifiScanTimer) clearTimeout(wifiScanTimer);
+        if (btn) btn.textContent = 'Scan APs';
+        const merged = [];
+        for (let p = 1; p <= of; p++) merged.push(...(wifiScanBuffer.parts.get(p) || []));
+        // Deduplicate by SSID keeping strongest RSSI
+        const bestBySsid = new Map();
+        for (const ap of merged) {
+          const ssid = ap[0] || '';
+          if (!ssid) continue;
+          const prev = bestBySsid.get(ssid);
+          if (!prev || ap[2] > prev[2]) bestBySsid.set(ssid, ap);
+        }
+        lastScannedAps = Array.from(bestBySsid.values()).sort((a, b) => b[2] - a[2]);
+        if (st) st.textContent = `${lastScannedAps.length} APs found`;
+        renderWifiApList();
+      }
+    }
+
+    function escapeHtml(str) {
+      return String(str).replace(/[&<>"']/g, (c) => (
+        { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]
+      ));
+    }
+
+    function renderWifiApList() {
+      const list = document.getElementById('wifiApList');
+      if (!list) return;
+      if (!lastScannedAps.length) {
+        list.innerHTML = '<div class="ap-meta" style="text-align:center; padding:12px;">No APs found.</div>';
+        return;
+      }
+      const selected = (document.getElementById('wifiSsidInput')?.value || '').trim();
+      list.innerHTML = lastScannedAps.map((ap) => {
+        const [ssid, ch, rssi, ecn] = ap;
+        const isCurrent = activeWifiSsid && ssid === activeWifiSsid;
+        const isSel = selected && ssid === selected;
+        const lock = Number(ecn) > 0 ? '🔒' : '🔓';
+        return `<div class="ap-item ${isSel ? 'selected' : ''}" data-ssid="${escapeHtml(ssid)}" onclick="selectWifiAp(this.dataset.ssid)">
+          <span>${lock} <strong>${escapeHtml(ssid)}</strong> ${isCurrent ? '<span class="status-pill pill-safe" style="margin-left:4px;">ACTIVE</span>' : ''}</span>
+          <span class="ap-meta">ch ${ch} · ${rssi} dBm</span>
+        </div>`;
+      }).join('');
+    }
+
+    function selectWifiAp(ssid) {
+      const ssidInput = document.getElementById('wifiSsidInput');
+      const passInput = document.getElementById('wifiPassInput');
+      if (ssidInput) ssidInput.value = ssid;
+      renderWifiApList();
+      if (passInput) passInput.focus();
+    }
+
+    function toggleWifiPass() {
+      const el = document.getElementById('wifiPassInput');
+      if (!el) return;
+      el.type = (el.type === 'password') ? 'text' : 'password';
+    }
+
+    function sanitizeWifiValue(val, maxLen) {
+      return String(val || '').replace(/[\x00-\x1f"\\]/g, '').slice(0, maxLen);
+    }
+
+    function applyWifiSwitch() {
+      const ssid = sanitizeWifiValue((document.getElementById('wifiSsidInput')?.value || '').trim(), 32);
+      const pass = sanitizeWifiValue(document.getElementById('wifiPassInput')?.value || '', 64);
+      const st = document.getElementById('wifiSwitchStatus');
+      if (!ssid) {
+        if (st) st.textContent = 'Enter SSID first';
+        return;
+      }
+      const reqId = 'wf-' + Date.now().toString(36);
+      if (st) st.textContent = `Switching to ${ssid}...`;
+      sendCommand({ v: 1, id: reqId, cmd: 'wifi', ssid, pass });
+    }
+
+    function resetWifiDefault() {
+      const st = document.getElementById('wifiSwitchStatus');
+      const reqId = 'wr-' + Date.now().toString(36);
+      if (st) st.textContent = 'Resetting to default AP...';
+      sendCommand({ v: 1, id: reqId, cmd: 'wifi', reset: true });
+    }
+
+    function handleWifiSwitchEvent(j) {
+      const st = document.getElementById('wifiSwitchStatus');
+      if (j.ssid) updateActiveWifiDisplay(j.ssid);
+      if (!st) return;
+      if (j.ok === false && j.evt === 'fallback') {
+        st.textContent = `Switch failed -> reverted to ${j.ssid || 'fallback'}`;
+      } else if (j.ok === false) {
+        st.textContent = `Error: ${j.err || 'failed'}`;
+      } else if (j.evt === 'switching') {
+        st.textContent = `Joining ${j.ssid || 'AP'}... (~10s)`;
+      } else if (j.evt === 'connected') {
+        st.textContent = `Saved & connected: ${j.ssid || 'AP'}`;
+        renderWifiApList();
+      }
+    }
+
+    // --- Hand & Finger Gesture Manual Robot Control (MediaPipe HandLandmarker) ---
+    const HAND_CONNECTIONS = [
+      [0,1],[1,2],[2,3],[3,4],
+      [0,5],[5,6],[6,7],[7,8],
+      [5,9],[9,10],[10,11],[11,12],
+      [9,13],[13,14],[14,15],[15,16],
+      [13,17],[17,18],[18,19],[19,20],[0,17]
+    ];
+    const GESTURE_COMMANDS = Object.freeze({
+      STOP:  { action: 'stop', label: 'STOP ✊' },
+      FWD:   { action: 'fwd',  label: 'FWD ☝️' },
+      LEFT:  { action: 'left', label: 'LEFT ✌️' },
+      RIGHT: { action: 'right', label: 'RIGHT 🤟' },
+      BACK:  { action: 'back', label: 'BACK 🖐️' },
+      SCAN:  { action: 'span', label: 'SCAN 🤘' }
+    });
+
+    let handLandmarker = null;
+    let handStream = null;
+    let handRaf = null;
+    let handCameraRunning = false;
+    let handControlArmed = false;
+    let handFacingMode = 'user';
+    let gestureScheme = 'posture'; // 'posture' | 'position'
+    let lastVideoTime = -1;
+    let candidateGesture = null;
+    let candidateFrames = 0;
+    let stableGesture = null;
+    let lastSentAction = null;
+    let lastSendMs = 0;
+    let lastHandSeenMs = 0;
+    let stopSentAfterLoss = true;
+
+    function toggleHandCamera() {
+      if (handCameraRunning) stopHandCamera();
+      else startHandCamera();
+    }
+
+    async function flipHandCamera() {
+      handFacingMode = (handFacingMode === 'user') ? 'environment' : 'user';
+      const wrap = document.getElementById('handCamWrap');
+      if (wrap) wrap.classList.toggle('mirrored', handFacingMode === 'user');
+      if (handCameraRunning) {
+        await stopHandCamera();
+        await startHandCamera();
+      }
+    }
+
+    function toggleHandArm() {
+      handControlArmed = !handControlArmed;
+      const btn = document.getElementById('btnHandArm');
+      if (btn) {
+        btn.textContent = handControlArmed ? 'Arm Drive: ON' : 'Arm Drive: OFF';
+        btn.className = handControlArmed ? 'active-mode' : '';
+      }
+      if (!handControlArmed && lastSentAction && lastSentAction !== 'stop') {
+        sendDrive('stop');
+        lastSentAction = 'stop';
+      }
+    }
+
+    function setGestureScheme(scheme) {
+      gestureScheme = (scheme === 'position') ? 'position' : 'posture';
+      const pBtn = document.getElementById('schemePostureBtn');
+      const zBtn = document.getElementById('schemePositionBtn');
+      const legend = document.getElementById('gestureLegend');
+      if (pBtn) pBtn.className = (gestureScheme === 'posture') ? 'active-mode' : '';
+      if (zBtn) zBtn.className = (gestureScheme === 'position') ? 'active-mode' : '';
+      if (legend) {
+        legend.innerHTML = (gestureScheme === 'posture')
+          ? `<div>✊ <b>0 Fingers (Fist):</b> STOP</div>
+             <div>☝️ <b>1 Finger (Index):</b> FWD</div>
+             <div>✌️ <b>2 Fingers:</b> LEFT</div>
+             <div>🤟 <b>3 Fingers:</b> RIGHT</div>
+             <div>🖐️ <b>4–5 Fingers (Palm):</b> BACK</div>
+             <div>🤘 <b>Horns (Idx+Pinky):</b> SCAN</div>`
+          : `<div>✊ <b>Closed Fist:</b> Emergency STOP</div>
+             <div>🟩 <b>Center Zone:</b> STOP / Hold</div>
+             <div>⬆️ <b>Top Zone:</b> FWD</div>
+             <div>⬇️ <b>Bottom Zone:</b> BACK</div>
+             <div>⬅️ <b>Left Zone:</b> LEFT</div>
+             <div>➡️ <b>Right Zone:</b> RIGHT</div>`;
+      }
+    }
+
+    async function ensureHandLandmarker() {
+      if (handLandmarker) return handLandmarker;
+      const st = document.getElementById('handModelStatus');
+      if (st) st.textContent = 'Loading MediaPipe...';
+      const vision = await import('https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/+esm');
+      const fileset = await vision.FilesetResolver.forVisionTasks(
+        'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm'
+      );
+      handLandmarker = await vision.HandLandmarker.createFromOptions(fileset, {
+        baseOptions: {
+          modelAssetPath: 'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task',
+          delegate: 'GPU'
+        },
+        runningMode: 'VIDEO',
+        numHands: 1,
+        minHandDetectionConfidence: 0.55,
+        minHandPresenceConfidence: 0.55,
+        minTrackingConfidence: 0.55
+      });
+      return handLandmarker;
+    }
+
+    async function startHandCamera() {
+      const btn = document.getElementById('btnHandCamToggle');
+      const st = document.getElementById('handModelStatus');
+      const placeholder = document.getElementById('handPlaceholder');
+      const video = document.getElementById('handVideo');
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        if (st) st.textContent = 'Camera API unsupported (HTTPS required)';
+        return;
+      }
+      try {
+        if (btn) btn.textContent = '⏳ Starting...';
+        await ensureHandLandmarker();
+        handStream = await navigator.mediaDevices.getUserMedia({
+          video: { facingMode: { ideal: handFacingMode }, width: { ideal: 640 }, height: { ideal: 480 } },
+          audio: false
+        });
+        video.srcObject = handStream;
+        await video.play();
+        handCameraRunning = true;
+        lastVideoTime = -1;
+        lastHandSeenMs = performance.now();
+        if (placeholder) placeholder.style.display = 'none';
+        if (btn) btn.textContent = 'Stop Camera';
+        if (st) st.textContent = 'MediaPipe Live';
+        detectHandLoop();
+      } catch (err) {
+        console.error('[HAND]', err);
+        if (st) st.textContent = 'Cam error: ' + (err.message || 'denied');
+        if (btn) btn.textContent = 'Start Camera';
+        await stopHandCamera();
+      }
+    }
+
+    async function stopHandCamera() {
+      handCameraRunning = false;
+      if (handRaf) {
+        cancelAnimationFrame(handRaf);
+        handRaf = null;
+      }
+      if (handStream) {
+        handStream.getTracks().forEach((t) => t.stop());
+        handStream = null;
+      }
+      const video = document.getElementById('handVideo');
+      const canvas = document.getElementById('handCanvas');
+      const placeholder = document.getElementById('handPlaceholder');
+      const btn = document.getElementById('btnHandCamToggle');
+      const st = document.getElementById('handModelStatus');
+      if (video) video.srcObject = null;
+      if (canvas) canvas.getContext('2d').clearRect(0, 0, canvas.width, canvas.height);
+      if (placeholder) placeholder.style.display = '';
+      if (btn) btn.textContent = 'Start Camera';
+      if (st && !st.textContent.startsWith('Cam error')) st.textContent = 'Camera Off';
+      document.getElementById('handFingerCount').textContent = '-';
+      document.getElementById('handGestureBadge').textContent = 'IDLE';
+      document.getElementById('handTargetCmd').textContent = 'cmd: none';
+      if (handControlArmed && lastSentAction && lastSentAction !== 'stop') {
+        sendDrive('stop');
+      }
+      lastSentAction = null;
+      stableGesture = null;
+      candidateGesture = null;
+      candidateFrames = 0;
+    }
+
+    function dist2d(a, b) {
+      return Math.hypot(a.x - b.x, a.y - b.y);
+    }
+
+    // Rotation- and scale-invariant finger extension analysis from 21 MediaPipe landmarks
+    function analyzeHand(landmarks) {
+      const wrist = landmarks[0];
+      const palmRef = dist2d(wrist, landmarks[9]) || 0.05;
+      // Thumb extended when tip(4) is noticeably further from pinky_mcp(17) and index_mcp(5)
+      const thumbOpen =
+        dist2d(landmarks[4], landmarks[17]) > dist2d(landmarks[3], landmarks[17]) * 1.12 &&
+        dist2d(landmarks[4], landmarks[5]) > palmRef * 0.45;
+      const fingers = [
+        thumbOpen,
+        dist2d(landmarks[8], wrist)  > dist2d(landmarks[6], wrist)  * 1.08, // Index
+        dist2d(landmarks[12], wrist) > dist2d(landmarks[10], wrist) * 1.08, // Middle
+        dist2d(landmarks[16], wrist) > dist2d(landmarks[14], wrist) * 1.08, // Ring
+        dist2d(landmarks[20], wrist) > dist2d(landmarks[18], wrist) * 1.08  // Pinky
+      ];
+      const count = fingers.filter(Boolean).length;
+      const [, idx, mid, ring, pinky] = fingers;
+
+      // Palm center (average of wrist and MCPs 5, 9, 17) in display orientation
+      const rawCx = (landmarks[0].x + landmarks[5].x + landmarks[9].x + landmarks[17].x) / 4;
+      const cx = (handFacingMode === 'user') ? (1 - rawCx) : rawCx;
+      const cy = (landmarks[0].y + landmarks[5].y + landmarks[9].y + landmarks[17].y) / 4;
+
+      let gesture = null;
+      if (count === 0) {
+        gesture = GESTURE_COMMANDS.STOP;
+      } else if (gestureScheme === 'position') {
+        const dx = cx - 0.5;
+        const dy = cy - 0.5;
+        if (Math.abs(dx) < 0.16 && Math.abs(dy) < 0.16) gesture = GESTURE_COMMANDS.STOP;
+        else if (Math.abs(dy) >= Math.abs(dx)) gesture = (dy < 0) ? GESTURE_COMMANDS.FWD : GESTURE_COMMANDS.BACK;
+        else gesture = (dx < 0) ? GESTURE_COMMANDS.LEFT : GESTURE_COMMANDS.RIGHT;
+      } else {
+        if (idx && !mid && !ring && pinky) gesture = GESTURE_COMMANDS.SCAN;
+        else if (idx && !mid && !ring && !pinky) gesture = GESTURE_COMMANDS.FWD;
+        else if (idx && mid && !ring && !pinky) gesture = GESTURE_COMMANDS.LEFT;
+        else if (idx && mid && ring && !pinky) gesture = GESTURE_COMMANDS.RIGHT;
+        else if (count >= 4) gesture = GESTURE_COMMANDS.BACK;
+        else if (count === 1 && thumbOpen) gesture = GESTURE_COMMANDS.STOP;
+      }
+      return { count, fingers, cx, cy, gesture };
+    }
+
+    function drawHandOverlay(canvas, landmarks, analysis) {
+      const ctx = canvas.getContext('2d');
+      const w = canvas.width;
+      const h = canvas.height;
+      ctx.clearRect(0, 0, w, h);
+
+      if (gestureScheme === 'position') {
+        ctx.save();
+        ctx.strokeStyle = 'rgba(0, 210, 211, 0.32)';
+        ctx.lineWidth = 1.5;
+        ctx.strokeRect(w * 0.34, h * 0.34, w * 0.32, h * 0.32);
+        ctx.restore();
+      }
+      if (!landmarks) return;
+
+      ctx.strokeStyle = '#00d2d3';
+      ctx.lineWidth = 2.5;
+      for (const [a, b] of HAND_CONNECTIONS) {
+        ctx.beginPath();
+        ctx.moveTo(landmarks[a].x * w, landmarks[a].y * h);
+        ctx.lineTo(landmarks[b].x * w, landmarks[b].y * h);
+        ctx.stroke();
+      }
+      for (let i = 0; i < landmarks.length; i++) {
+        const isTip = (i === 4 || i === 8 || i === 12 || i === 16 || i === 20);
+        ctx.beginPath();
+        ctx.arc(landmarks[i].x * w, landmarks[i].y * h, isTip ? 5 : 3, 0, Math.PI * 2);
+        ctx.fillStyle = isTip ? '#ffffff' : '#00b4d8';
+        ctx.fill();
+      }
+    }
+
+    function dispatchHandCommand(gesture) {
+      const targetEl = document.getElementById('handTargetCmd');
+      if (!gesture) {
+        if (targetEl) targetEl.textContent = 'cmd: none';
+        return;
+      }
+      const action = gesture.action;
+      if (targetEl) targetEl.textContent = handControlArmed ? `TX: ${action}` : `preview: ${action}`;
+      if (!handControlArmed) return;
+
+      const now = performance.now();
+      const changed = (action !== lastSentAction);
+      const keepaliveMs = (action === 'span') ? 3200 : 650;
+      if (!changed && (action === 'stop' || (now - lastSendMs) < keepaliveMs)) return;
+
+      lastSentAction = action;
+      lastSendMs = now;
+      if (action === 'span') {
+        triggerScan();
+      } else {
+        sendCommand({
+          v: 1,
+          cmd: 'robot',
+          mode: 'manual',
+          action: action,
+          ms: action === 'stop' ? 0 : 1000
+        });
+        document.getElementById('lcdBubble').textContent = `HAND ${action.toUpperCase()}|Gesture active`;
+      }
+    }
+
+    function detectHandLoop() {
+      if (!handCameraRunning) return;
+      const video = document.getElementById('handVideo');
+      const canvas = document.getElementById('handCanvas');
+      if (video && canvas && video.readyState >= 2) {
+        if (canvas.width !== video.videoWidth || canvas.height !== video.videoHeight) {
+          canvas.width = video.videoWidth || 640;
+          canvas.height = video.videoHeight || 480;
+        }
+        if (video.currentTime !== lastVideoTime) {
+          lastVideoTime = video.currentTime;
+          const res = handLandmarker.detectForVideo(video, performance.now());
+          const lm = res?.landmarks?.[0] || null;
+          if (lm) {
+            lastHandSeenMs = performance.now();
+            stopSentAfterLoss = false;
+            const info = analyzeHand(lm);
+            drawHandOverlay(canvas, lm, info);
+            document.getElementById('handFingerCount').textContent = String(info.count);
+            const gKey = info.gesture ? info.gesture.action : null;
+            if (gKey && gKey === candidateGesture) {
+              candidateFrames++;
+            } else {
+              candidateGesture = gKey;
+              candidateFrames = gKey ? 1 : 0;
+            }
+            if (candidateFrames >= 3 && info.gesture) {
+              stableGesture = info.gesture;
+              document.getElementById('handGestureBadge').textContent = stableGesture.label;
+              dispatchHandCommand(stableGesture);
+            } else if (!info.gesture) {
+              document.getElementById('handGestureBadge').textContent = 'TRACKING';
+            }
+          } else {
+            drawHandOverlay(canvas, null, null);
+            document.getElementById('handFingerCount').textContent = '0';
+            document.getElementById('handGestureBadge').textContent = 'NO HAND';
+            candidateGesture = null;
+            candidateFrames = 0;
+            if (handControlArmed && !stopSentAfterLoss && (performance.now() - lastHandSeenMs) > 450) {
+              stopSentAfterLoss = true;
+              if (lastSentAction && lastSentAction !== 'stop') {
+                dispatchHandCommand(GESTURE_COMMANDS.STOP);
+              }
+            }
+          }
+        }
+      }
+      handRaf = requestAnimationFrame(detectHandLoop);
     }
 
     window.addEventListener('resize', initRadar);

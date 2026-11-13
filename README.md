@@ -419,7 +419,9 @@ flowchart LR
 2. **Cloudflare Pages (`cloudflare/dashboard/`)**:
    - Real-time HTML5 web dashboard with a custom $180^\circ$ radar canvas visualizer styled with a deep teal (`#004c54`) semicircle backdrop, radial angular rays at $20^\circ$ increments ($0^\circ, 20^\circ, 40^\circ, \dots, 180^\circ$), concentric range rings (25, 50, 75, 100 cm), and glowing obstacle detection blips.
    - Zero-latency touchscreen/mouse D-Pad (`FWD`, `BACK`, `LEFT`, `RIGHT`, `STOP`) + keyboard hotkeys (WASD / Arrows / Spacebar) with instant duplicate bypass for immediate physical response.
-   - Live streaming sensor telemetry (synchronized every 2.5 s): Ultrasonic obstacle distance (`cm`), Front Sweep distances (`L`, `C`, `R`), Ground IR (`HW-201` D23 safe vs hole), Cliff (`TCRT5000` D28 safe vs edge), Temperature (`LM35` °C), Ambient Light (`LDR` %), and active motor PWM.
+   - **Wi-Fi Access Point (AP) Manager**: live `wifiscan` 2.4 GHz AP browser, active SSID/RSSI telemetry, EEPROM-persisted runtime AP switching (`cmd:"wifi"`), and automatic 3-strike fallback protection.
+   - **Hand & Finger Gesture Control**: live webcam and mobile front/back camera tracking via MediaPipe `HandLandmarker` (`@mediapipe/tasks-vision`) supporting both **Posture (Finger Count)** and **Position (Zone)** steering schemes with temporal smoothing and lost-hand safety `stop`.
+   - Live streaming sensor telemetry (synchronized every 2.5 s): Ultrasonic obstacle distance (`cm`), Front Sweep distances (`L`, `C`, `R`), Ground IR (`HW-201` D23 safe vs hole), Cliff (`TCRT5000` D28 safe vs edge), Temperature (`LM35` °C), Ambient Light (`LDR` %), active motor PWM, and Wi-Fi AP/RSSI.
    - Virtual Nokia 5110 LCD display mirroring the robot's animated facial expressions and word-wrapped speech bubbles.
 
 ### Quick Cloudflare Deployment
@@ -530,7 +532,7 @@ node ~/kuku-bridge/sensors.js health
 > **Three Rules to Avoid Common MQTTX Pitfalls**
 > 1. **Never set MQTTX `Client ID` to `DEVICE_ID` or `kuku-mcu-...`**, or the broker will disconnect your Mega with `Code 142 (Session taken over)`.
 > 2. **Always uncheck `Retain` (`Retain = OFF`) and use `QoS 0`** when publishing to `kuku/<DEVICE_ID>/command`. If you accidentally publish a retained command, clear it immediately by publishing an **empty payload** (`""`) to `kuku/<DEVICE_ID>/command` with `Retain = ON`, then turn `Retain = OFF` again.
-> 3. **Duplicate Filter (`3 s`) & Size Cap (`160 B`)**: Firmware drops byte-identical command payloads repeated within `3000 ms` (`CMD_DEDUPE_MS`) and rejects payloads over `160` bytes. Wait 3 seconds or increment `"id"` when clicking Send repeatedly.
+> 3. **Duplicate Filter (`3 s`) & Size Cap (`224 B`)**: Firmware drops byte-identical command payloads repeated within `3000 ms` (`CMD_DEDUPE_MS`) and rejects payloads over `224` bytes (`CMD_MAX_BYTES`). Wait 3 seconds or increment `"id"` when clicking Send repeatedly.
 
 ### Step 2: Subscribe to All Device Traffic
 

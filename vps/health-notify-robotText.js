@@ -3,7 +3,13 @@
 // rate-limited Telegram notifications (or returns null for silent/CLI-only events).
 
 function robotText(j) {
-  if (!j || j.cmd !== 'robot' || j.status) return null;
+  if (!j) return null;
+  if (j.cmd === 'wifi') {
+    if (j.evt === 'connected') return `📶 Wi-Fi switched & saved: ${j.ssid || '?'}`;
+    if (j.evt === 'fallback') return `⚠️ Wi-Fi switch failed — reverted to ${j.ssid || '?'}`;
+    return null;
+  }
+  if (j.cmd !== 'robot' || j.status) return null;
   if (j.evt === 'boot') {
     const servoStr = String(j.servo || '');
     const motorsOk = !j.motors || j.motors === 'pwm_ok' || j.motors === 'ok';

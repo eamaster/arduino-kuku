@@ -173,6 +173,24 @@ function resolveRobotAction(text) {
     return { script: `${BRIDGE}/kuku-span`, args: [], label: "Slow front radar sweep (45° - 135°)" };
   }
 
+  // Wi-Fi AP Scan & Switch
+  if (s === "wifiscan" || s === "wifi scan" || s === "scan wifi") {
+    return { script: `${BRIDGE}/kuku-wifiscan`, args: [], label: "Scanning nearby Wi-Fi APs" };
+  }
+  if (s === "wifi reset") {
+    return { script: `${BRIDGE}/kuku-wifi`, args: ["reset"], label: "Resetting Wi-Fi AP to default" };
+  }
+  if (s.startsWith("wifi ")) {
+    const rawTrimmed = String(text).replace(/@\w+/g, "").trim().replace(/^\//, "").trim();
+    const rest = rawTrimmed.slice(4).trim();
+    const quoted = rest.match(/^"([^"]{1,32})"(?:\s+"([^"]{0,64})"|\s+(\S{0,64}))?$/);
+    const ssid = quoted ? quoted[1] : (rest.split(/\s+/)[0] || "").slice(0, 32);
+    const pass = quoted ? (quoted[2] ?? quoted[3] ?? "") : rest.split(/\s+/).slice(1).join(" ").slice(0, 64);
+    if (ssid) {
+      return { script: `${BRIDGE}/kuku-wifi`, args: pass ? [ssid, pass] : [ssid], label: `Switching Wi-Fi AP to ${ssid}` };
+    }
+  }
+
   // Status & Telemetry
   if (
     s === "status" ||

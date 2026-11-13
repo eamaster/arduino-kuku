@@ -169,7 +169,7 @@
 // Prefix only -- device ID is appended in code.
 #define MQTT_TOPIC_PREFIX  "kuku"
 // Resulting topics:
-//   kuku/<DEVICE_ID>/command    -- subscribe (QoS 0, bounded <=160 B JSON commands)
+//   kuku/<DEVICE_ID>/command    -- subscribe (QoS 0, bounded <=224 B JSON commands)
 //   kuku/<DEVICE_ID>/status     -- publish retained (online / LWT offline)
 //   kuku/<DEVICE_ID>/event      -- publish non-retained (ACKs, alerts, nav/scan events)
 //   kuku/<DEVICE_ID>/telemetry  -- publish retained (periodic temp/light/IR snapshot)
@@ -177,7 +177,7 @@
 
 // --- MQTT Settings ---------------------------------------------------
 // PubSubClient packet buffer -- must fit the largest incoming or outgoing payload.
-// Max command payload = 160 bytes; full health report ~260 bytes + MQTT framing.
+// Max command payload = 224 bytes; telemetry/health report ~260 bytes + MQTT framing.
 #define MQTT_PACKET_SIZE   384
 
 // MQTT keepalive interval in seconds.
@@ -193,7 +193,7 @@
 
 // --- Command Validation ----------------------------------------------
 // Maximum accepted payload size in bytes (reject larger).
-#define CMD_MAX_BYTES    160
+#define CMD_MAX_BYTES    224
 // Supported protocol version.
 #define CMD_VERSION      1
 
