@@ -23,7 +23,7 @@ SKILL_FILE="${KUKU_SKILL_FILE:-$HOME/.openclaw/skills/kuku-sensors/SKILL.md}"
 BACKUP_DIR="/tmp/kuku-bridge-backup-$(date +%Y%m%d-%H%M%S)"
 
 mkdir -p "$BACKUP_DIR"
-for f in health-notify.js sensors.js send.js kuku-robot kuku-fwd kuku-back kuku-left kuku-right kuku-span kuku-stop-motors kuku-us-scan kuku-say kuku-emotion; do
+for f in health-notify.js sensors.js send.js kuku-robot kuku-fwd kuku-back kuku-left kuku-right kuku-span kuku-stop-motors kuku-us-scan kuku-say kuku-emotion kuku-buzz kuku-center kuku-front; do
   [ -f "$BRIDGE_DIR/$f" ] && cp "$BRIDGE_DIR/$f" "$BACKUP_DIR/"
 done
 [ -f "$SKILL_FILE" ] && cp "$SKILL_FILE" "$BACKUP_DIR/"
@@ -74,6 +74,27 @@ set -euo pipefail
 cd "$(dirname "$(readlink -f "$0")")" && exec node sensors.js emotion "$@"
 EOF
 chmod 0755 "$BRIDGE_DIR/kuku-emotion"
+
+cat > "$BRIDGE_DIR/kuku-buzz" <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$(readlink -f "$0")")" && exec node sensors.js buzz "$@"
+EOF
+chmod 0755 "$BRIDGE_DIR/kuku-buzz"
+
+cat > "$BRIDGE_DIR/kuku-center" <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+exec "$(dirname "$(readlink -f "$0")")/kuku-robot" center "$@"
+EOF
+chmod 0755 "$BRIDGE_DIR/kuku-center"
+
+cat > "$BRIDGE_DIR/kuku-front" <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+exec "$(dirname "$(readlink -f "$0")")/kuku-robot" front "$@"
+EOF
+chmod 0755 "$BRIDGE_DIR/kuku-front"
 
 # Keep send.js compatible for any script calling `node send.js <emotion> [ttl]`
 cat > "$BRIDGE_DIR/send.js" <<'EOF'

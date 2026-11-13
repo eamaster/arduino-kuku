@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+# OpenClaw VPS CLI wrapper for Kuku buzzer
+# Usage: kuku-buzz [freq_hz] [duration_ms] [--strict|--nowait]
+set -euo pipefail
+cd "$(dirname "$(readlink -f "$0")")" && exec node sensors.js buzz "$@"

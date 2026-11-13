@@ -13,7 +13,7 @@ const mqtt = require('mqtt');
 const path = require('path');
 require('dotenv').config({ path: path.join(__dirname, '.env'), quiet: true });
 
-const HOST = (process.env.MQTT_HOST || '127.0.0.1').trim();
+const HOST = (process.env.MQTT_HOST || 'broker.emqx.io').trim();
 const PORT = parseInt(process.env.MQTT_PORT || '1883', 10);
 const USER = process.env.MQTT_USER || undefined;
 const PASS = process.env.MQTT_PASSWORD || process.env.MQTT_PASS || undefined;
@@ -25,6 +25,7 @@ if (!DEVICE_ID) {
 
 const T_CMD = `kuku/${DEVICE_ID}/command`;
 const T_EVT = `kuku/${DEVICE_ID}/event`;
+const T_STATUS = `kuku/${DEVICE_ID}/status`;
 
 const VALID_EMOTIONS = Object.freeze([
   'neutral', 'happy', 'sad', 'angry', 'surprised', 'thinking', 'sleeping', 'offline',
@@ -53,9 +54,12 @@ function resolveEmotion(raw) {
 }
 
 const argv = process.argv.slice(2);
-const mode = (argv[0] || '').toLowerCase().trim();
-const a1 = argv[1];
-const a2 = argv[2];
+const isStrict = argv.includes('--strict');
+const isNoWait = argv.includes('--nowait') || argv.includes('--no-wait') || argv.includes('--async');
+const filteredArgv = argv.filter((arg) => !arg.startsWith('--'));
+const mode = (filteredArgv[0] || '').toLowerCase().trim();
+const a1 = filteredArgv[1];
+const a2 = filteredArgv[2];
 const id = `cli-${Date.now().toString(36)}-${process.pid}`;
 
 let payload = null;
@@ -64,15 +68,16 @@ let waitMs = 10000;
 if (mode === 'emotion') {
   const em = resolveEmotion(a1);
   if (!em) {
-    console.error(`usage: kuku-emotion <${VALID_EMOTIONS.join('|')}> [ttl_seconds]`);
+    console.error(`usage: kuku-emotion <${VALID_EMOTIONS.join('|')}> [ttl_seconds] [--strict|--nowait]`);
     process.exit(1);
   }
   payload = { v: 1, id, emotion: em };
   const ttl = a2 != null ? parseInt(a2, 10) : 0;
   if (ttl > 0) payload.ttl = ttl;
+  waitMs = 3000;
 } else if (mode === 'say') {
   if (!a1) {
-    console.error('usage: kuku-say "<text>" [secs 2-120]');
+    console.error('usage: kuku-say "<text>" [secs 2-120] [--strict|--nowait]');
     process.exit(1);
   }
   const cleanText = String(a1)
@@ -83,6 +88,7 @@ if (mode === 'emotion') {
     .slice(0, 42);
   const secs = Math.max(2, Math.min(120, parseInt(a2 || '12', 10) || 12));
   payload = { v: 1, id, cmd: 'say', text: cleanText, secs };
+  waitMs = 3000;
 } else if (mode === 'temp') {
   payload = { v: 1, id, cmd: 'temp' };
 } else if (mode === 'light') {
@@ -91,10 +97,11 @@ if (mode === 'emotion') {
   const freq = parseInt(a1 || '2000', 10);
   const ms = parseInt(a2 || '200', 10);
   if (!(freq >= 50 && freq <= 10000 && ms >= 10 && ms <= 3000)) {
-    console.error('usage: kuku-buzz <freq 50-10000> <ms 10-3000>');
+    console.error('usage: kuku-buzz <freq 50-10000> <ms 10-3000> [--strict|--nowait]');
     process.exit(1);
   }
   payload = { v: 1, id, cmd: 'buzz', freq, ms };
+  waitMs = 3000;
 } else if (mode === 'scan') {
   if ((a1 || '').toLowerCase() === 'off') {
     payload = { v: 1, id, cmd: 'scan', on: false };
@@ -214,13 +221,19 @@ let retryTimer = null;
 
 const timer = setTimeout(() => {
   if (retryTimer) clearTimeout(retryTimer);
-  console.log('Timeout waiting for ACK (device might be offline or busy).');
-  c.end(true);
-  process.exit(3);
+  if ((mode === 'buzz' || mode === 'emotion' || mode === 'say') && !isStrict) {
+    console.log(`[WARN] Kuku did not ACK within ${waitMs}ms (device might be offline or asleep). Command sent (best-effort).`);
+    c.end(true);
+    process.exit(0);
+  } else {
+    console.log('Timeout waiting for ACK (device might be offline or busy).');
+    c.end(true);
+    process.exit(3);
+  }
 }, waitMs);
 
 c.on('connect', () => {
-  c.subscribe(T_EVT, { qos: 1 }, (err) => {
+  c.subscribe([T_EVT, T_STATUS], { qos: 0 }, (err) => {
     if (err) {
       console.error('Subscribe error:', err.message);
       clearTimeout(timer);
@@ -228,19 +241,40 @@ c.on('connect', () => {
       process.exit(4);
     }
     setTimeout(() => {
-      c.publish(T_CMD, JSON.stringify(payload), { qos: 1, retain: false });
+      c.publish(T_CMD, JSON.stringify(payload), { qos: 0, retain: false });
+      if (isNoWait) {
+        console.log(`[NOWAIT] Command dispatched to ${T_CMD}`);
+        clearTimeout(timer);
+        c.end();
+        process.exit(0);
+      }
       if (mode !== 'scan' && mode !== 'wifiscan' && !(mode === 'robot' && (payload.action === 'scan' || payload.action === 'span'))) {
         retryTimer = setTimeout(() => {
           const retryId = `${id.slice(0, 26)}-r1`;
           acceptedIds.add(retryId);
-          c.publish(T_CMD, JSON.stringify({ ...payload, id: retryId }), { qos: 1, retain: false });
-        }, 4000);
+          c.publish(T_CMD, JSON.stringify({ ...payload, id: retryId }), { qos: 0, retain: false });
+        }, 1500);
       }
-    }, 100);
+    }, 50);
   });
 });
 
 c.on('message', (_topic, m, pkt) => {
+  if (_topic === T_STATUS) {
+    try {
+      const sj = JSON.parse(m.toString());
+      if (sj.status === 'offline') {
+        if ((mode === 'buzz' || mode === 'emotion' || mode === 'say') && !isStrict) {
+          console.log(`[NOTICE] Kuku is currently offline (LWT). Command dispatched (best-effort).`);
+          clearTimeout(timer);
+          if (retryTimer) clearTimeout(retryTimer);
+          c.end();
+          process.exit(0);
+        }
+      }
+    } catch {}
+    return;
+  }
   if (pkt && pkt.retain) return;
   let j;
   try {
