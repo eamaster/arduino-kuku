@@ -62,11 +62,11 @@ function isDuplicate(dir, topic, payload) {
 }
 
 function forwardPacket(dir, allowedTopics, targetClient, targetOk, topic, payload, pkt) {
-  if (!targetOk || !allowedTopics.includes(topic)) return;
+  if (!targetOk || pkt.retain || !allowedTopics.includes(topic)) return;
   const s = payload.toString();
   if (isDuplicate(dir, topic, s)) return;
-  targetClient.publish(topic, payload, { retain: Boolean(pkt.retain), qos: 0 });
-  console.log(`[LAN-CLOUD] ${dir} ${topic} ${s.slice(0, 60)} retain=${Boolean(pkt.retain)}`);
+  targetClient.publish(topic, payload, { retain: false, qos: 0 });
+  console.log(`[LAN-CLOUD] ${dir} ${topic} ${s.slice(0, 60)}`);
 }
 
 const lan = mqtt.connect(LAN_URL, {
