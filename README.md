@@ -28,9 +28,9 @@ Over Wi-Fi and MQTT, Kuku connects directly to cloud or LAN brokers to pair with
 
 ## 1. System Architecture
 
-### Primary Topology: Direct Public MQTT Broker (PC-Independent & Multi-Cloud)
+### Primary Topology: Private MQTT Broker
 
-In production, the Mega's ESP-01 joins 2.4 GHz Wi-Fi via DHCP and opens a plain TCP `:1883` connection directly to `broker.emqx.io` (or a reachable self-hosted Mosquitto broker). No local PC or paid VPS needs to stay powered on.
+The ESP-01 connects to an authenticated MQTT listener on an isolated LAN. Remote operators use an authenticated TLS endpoint with device-scoped broker permissions.
 
 ```mermaid
 flowchart TD
@@ -46,9 +46,9 @@ flowchart TD
         MCU <--> ESP
     end
 
-    BROKER(("MQTT Broker<br/>broker.emqx.io<br/>TCP :1883 / WSS :8084"))
+    BROKER(("MQTT Broker<br/>mqtt.example.com<br/>TCP :1883 / WSS :8084"))
 
-    subgraph Cloudflare["Cloudflare Edge (Account: 767ce92674d0bd477eef696c995faf16)"]
+    subgraph Cloudflare["Cloudflare Edge"]
         CF_WORKER["Cloudflare Worker<br/>(kuku-controller)<br/>Telegram Bot Webhook & REST API"]
         CF_PAGES["Cloudflare Pages<br/>(kuku-dashboard)<br/>Live HTML5 Radar & Telemetry WebApp"]
     end
@@ -87,14 +87,13 @@ flowchart TD
 ```
 
 > [!IMPORTANT]
-> **Why Plain TCP `:1883` (`broker.emqx.io`) Instead of `:8883` TLS?**
-> An ATmega1280 (`8 KB` SRAM) paired with standard 1 MB ESP-01 AT firmware cannot run TLS 1.3 + SNI required by cloud serverless `:8883` endpoints, and some residential ISPs block outbound port `1883` to custom VPS IP ranges while permitting `broker.emqx.io:1883`. Because public brokers share a global topic namespace, **always set `DEVICE_ID` in `KukuMega/secrets.h` and `bridge/.env` to a unique, non-guessable slug** (e.g. `kuku-<random-alphanumeric>`).
+> Keep the ESP’s plain TCP listener inside the isolated LAN. Disable anonymous access. A device ID is a routing identifier.
 
 ### Optional Fallback Topology: Local LAN Broker + Cloud Forwarder
 
 If the Wi-Fi network has no direct internet route from ESP-01 or blocks all external `:1883` destinations:
 
-1. Run `npm run broker` in [`bridge/`](./bridge) (`local_mqtt_broker.mjs` binds Aedes to `0.0.0.0:1883` with `maxClientsIdLength: 64`) and point `MQTT_HOST` in `KukuMega/secrets.h` to the host PC's reserved LAN IP.
+1. Set `MQTT_BIND` to the host’s private LAN address and configure `MQTT_USER` and `MQTT_PASSWORD`. Run `npm run broker` in [`bridge/`](./bridge) (`local_mqtt_broker.mjs` defaults to `127.0.0.1:1883` with `maxClientsIdLength: 64`) and point `MQTT_HOST` in `KukuMega/secrets.h` to the host PC's reserved LAN IP.
 2. Optionally run `npm run lan-cloud` (`lan_cloud_bridge.mjs`) to mirror `kuku/<DEVICE_ID>/#` bidirectionally between the LAN broker and an upstream VPS broker (`MQTT_CLOUD_URL`) with 15-second loop deduplication.
 
 ---
@@ -128,7 +127,7 @@ arduino-kuku/
 │   ├── StateManager.h                # Emotion state, TTL auto-revert & offline display delay
 │   ├── Voice.h                       # Optional DFPlayer Mini Serial3 driver (disabled by default)
 │   └── WiFiMqttManager.h             # Raw Serial2 ESP-AT state machine, full-duplex EspTcpClient & MQTT
-├── cloudflare/                       # Serverless Cloudflare Extension (Account: 767ce92674d0bd477eef696c995faf16)
+├── cloudflare/                       # Serverless Cloudflare Extension
 │   ├── README.md                     # Cloudflare architecture & step-by-step setup guide
 │   ├── deploy_cloudflare.ps1         # Windows PowerShell deployment script (Wrangler)
 │   ├── deploy_cloudflare.sh          # Linux/macOS Bash deployment script (Wrangler)
@@ -151,7 +150,7 @@ arduino-kuku/
 │   ├── config.d.ts                   # TypeScript declarations for config.js
 │   ├── send.js                       # Unified CLI for all 13 firmware commands + live topic watcher
 │   ├── bridge.ts                     # TypeScript OpenClaw integration module & demo runner
-│   ├── local_mqtt_broker.mjs         # Optional LAN Aedes MQTT broker (0.0.0.0:1883)
+│   ├── local_mqtt_broker.mjs         # Optional LAN Aedes MQTT broker (127.0.0.1:1883)
 │   └── lan_cloud_bridge.mjs          # Optional loop-safe LAN <-> Cloud MQTT forwarder
 ├── vps/                              # OpenClaw Cloud VPS Integration & Deployment
 │   ├── deploy_vps.sh                 # Idempotent updater for ~/kuku-bridge/ & kuku-health-notify.service
@@ -381,7 +380,7 @@ Runs `AT+CWLAP` while keeping MQTT TCP open (~8–12 s) and publishes chunked AP
 
 ## 7. Cloudflare Serverless Extension (`cloudflare/`)
 
-For **100% free, zero-maintenance teleoperation and real-time monitoring** without a paid VPS or VPN, Kuku provides a first-class Cloudflare serverless extension linked to your Cloudflare account (**Account ID:** `767ce92674d0bd477eef696c995faf16`).
+See the [Cloudflare deployment guide](./cloudflare/README.md) for required bindings and broker configuration.
 
 ### Architecture Overview
 
@@ -391,9 +390,9 @@ flowchart LR
         FW["Firmware 1.9.0<br/>ESP-01 Wi-Fi"]
     end
 
-    BROKER(("MQTT Broker<br/>broker.emqx.io<br/>TCP :1883 / WSS :8084"))
+    BROKER(("MQTT Broker<br/>mqtt.example.com<br/>TCP :1883 / WSS :8084"))
 
-    subgraph Cloudflare["Cloudflare Edge (Account: 767ce92674d0bd477eef696c995faf16)"]
+    subgraph Cloudflare["Cloudflare Edge"]
         WORKER["Cloudflare Worker<br/>(kuku-controller)<br/>Telegram Bot Webhook & REST API"]
         PAGES["Cloudflare Pages<br/>(kuku-dashboard)<br/>Live HTML5 Radar & Telemetry WebApp"]
     end
@@ -413,9 +412,9 @@ flowchart LR
 ### Components
 
 1. **Cloudflare Worker (`cloudflare/worker/`)**:
-   - Acts as a serverless Telegram Bot webhook: when you message your bot (`/on`, `fwd`, `stop`, `span`, `status`, etc.), the worker resolves the command and transmits an MQTT packet directly to `broker.emqx.io:8084` via native WebSocket.
+   - Acts as a serverless Telegram Bot webhook: when you message your bot (`/on`, `fwd`, `stop`, `span`, `status`, etc.), the worker resolves the command and transmits an MQTT packet directly to `mqtt.example.com:8084` via native WebSocket.
    - Zero external npm dependencies: uses standard Web APIs (`WebSocket`, `TextEncoder`, `Uint8Array`).
-   - Also provides a public REST API (`POST /api/command`, `GET /api/health`).
+   - Also provides an authenticated command API and public health endpoint (`POST /api/command`, `GET /api/health`).
 2. **Cloudflare Pages (`cloudflare/dashboard/`)**:
    - Real-time HTML5 web dashboard with a custom $180^\circ$ radar canvas visualizer styled with a deep teal (`#004c54`) semicircle backdrop, radial angular rays at $20^\circ$ increments ($0^\circ, 20^\circ, 40^\circ, \dots, 180^\circ$), concentric range rings (25, 50, 75, 100 cm), and glowing obstacle detection blips.
    - Zero-latency touchscreen/mouse D-Pad (`FWD`, `BACK`, `LEFT`, `RIGHT`, `STOP`) + keyboard hotkeys (WASD / Arrows / Spacebar) with instant duplicate bypass for immediate physical response.
@@ -440,16 +439,15 @@ cd cloudflare
 bash deploy_cloudflare.sh
 ```
 
-### Register Telegram Bot Webhook
-```bash
-curl -X POST "https://api.telegram.org/bot<YOUR_TELEGRAM_BOT_TOKEN>/setWebhook?url=https://kuku-controller.<your-subdomain>.workers.dev"
-```
+Configure the Worker bindings and Telegram webhook using the [deployment guide](./cloudflare/README.md).
 
 ---
 
 ## 8. OpenClaw on VPS Integration (`~/kuku-bridge/` & `vps/`)
 
-On the Linux VPS running **OpenClaw**, Kuku's cloud companion stack resides in `~/kuku-bridge/` and `~/.openclaw/skills/`. Both the Mega and the VPS connect to the same MQTT broker (`broker.emqx.io:1883` by default) and share the same `DEVICE_ID`.
+The direct-control plugin accepts `/kuku <command>` from senders authorized by OpenClaw. Restrict the channel allowlist to the operators of this robot.
+
+On the Linux VPS running **OpenClaw**, Kuku's cloud companion stack resides in `~/kuku-bridge/` and `~/.openclaw/skills/`. Both the Mega and the VPS connect to the same MQTT broker over a private network or TLS and share the same `DEVICE_ID`.
 
 ### VPS Component Map
 
@@ -521,11 +519,11 @@ node ~/kuku-bridge/sensors.js health
 | **Name** | `Kuku Mega` | `Kuku Mega` |
 | **Client ID** | `mqttx_web_<random>` *(keep random suffix!)* | `mqttx_desk_<random>` *(keep random suffix!)* |
 | **Protocol** | **`wss://`** *(required by HTTPS browsers)* | **`mqtt://`** *(or `wss://`)* |
-| **Host** | `broker.emqx.io` | `broker.emqx.io` |
+| **Host** | `mqtt.example.com` | `mqtt.example.com` |
 | **Port** | **`8084`** | **`1883`** *(or `8084` if using `wss://`)* |
 | **Path** | **`/mqtt`** | *(n/a for `mqtt://`; `/mqtt` for `wss://`)* |
 | **SSL / TLS** | **ON** (`CA signed server`) | **OFF** for `:1883` (`ON` for `:8084`) |
-| **Username / Password** | *(leave blank for `broker.emqx.io`)* | *(leave blank for `broker.emqx.io`)* |
+| **Username / Password** | broker-issued credentials | broker-issued credentials |
 | **MQTT Version** | `3.1.1` (or `5.0`) | `3.1.1` (or `5.0`) |
 
 > [!WARNING]
@@ -639,8 +637,8 @@ node send.js watch
 - **Type-check**: `npm run typecheck`
 - **Emotion cycle demo**: `npm run demo`
 - **Exported API** in [`bridge/bridge.ts`](./bridge/bridge.ts): `publishEmotion(emotion, ttl?)`, `publishSay(text, secs?)`, `publishRobot({ on, mode, action, speed, ms })`, `publishCommand(cmd)`, and `handleKukuEmotion(rawEmotion, ttl?)`.
-- **Optional LAN Aedes Broker**: `npm run broker` (listens on `MQTT_BIND:MQTT_PORT`, default `0.0.0.0:1883`).
-- **Optional LAN↔Cloud Forwarder**: Set `MQTT_CLOUD_URL=mqtt://<VPS_HOST>:1883` in `bridge/.env` and run `npm run lan-cloud`.
+- **Optional LAN Aedes Broker**: `npm run broker` (listens on `MQTT_BIND:MQTT_PORT`, default `127.0.0.1:1883`).
+- **Optional LAN↔Cloud Forwarder**: Set `MQTT_CLOUD_URL=mqtts://<VPS_HOST>:8883` in `bridge/.env` and run `npm run lan-cloud`.
 
 ---
 
@@ -697,7 +695,7 @@ Each sketch in [`diagnostics/`](./diagnostics) compiles standalone in Arduino ID
 | Sketch | What It Isolates & Verifies |
 | :--- | :--- |
 | [`MegaESP_Diagnostic`](./diagnostics/MegaESP_Diagnostic/MegaESP_Diagnostic.ino) | Tests `Serial2` (`D16/D17`) ESP-01 communication at `115200` (auto-healing `9600` modules via `AT+UART_DEF`), checks `AT+GMR` & `AT+CWLAP`, and drops into live AT passthrough. |
-| [`EspNetProbe`](./diagnostics/EspNetProbe/EspNetProbe.ino) | Joins Wi-Fi, extracts `ESP_GATEWAY` from `AT+CIPSTA?`, and tests raw TCP `AT+CIPSTART` to `MQTT_HOST:MQTT_PORT`, `broker.emqx.io:1883`, gateway `:80`, and `1.1.1.1:443`. |
+| [`EspNetProbe`](./diagnostics/EspNetProbe/EspNetProbe.ino) | Joins Wi-Fi, extracts `ESP_GATEWAY` from `AT+CIPSTA?`, and tests raw TCP `AT+CIPSTART` to `MQTT_HOST:MQTT_PORT`, `mqtt.example.com:1883`, gateway `:80`, and `1.1.1.1:443`. |
 | [`ServoPulseTest`](./diagnostics/ServoPulseTest/ServoPulseTest.ino) | Runs a 10-frame Timer1 electrical scope test on `SERV_2` (`D9`) and `SER1` (`D10`), followed by bounded `150° / 90° / 30°` 50 Hz pulse verification. |
 | [`MotorOnlyTest`](./diagnostics/MotorOnlyTest/MotorOnlyTest.ino) | Drives L293D terminals `M2`, `M3`, `M4`, and `M1` individually at `976 Hz` Fast PWM while dumping `MOTORENABLE`, `OCR1A`, and `OCR3C`. |
 | [`LM35_Buzzer_Test`](./diagnostics/LM35_Buzzer_Test/LM35_Buzzer_Test.ino) | Exercises the `D22` passive buzzer (`2000 Hz` / `1000 Hz` + Timer2 reclaim) and cross-checks `A0` LM35 readings under `DEFAULT` (5V) vs `INTERNAL1V1` (1.1V). |

@@ -20,7 +20,7 @@ const T = topics(DEVICE_ID);
 
 function printUsage(exitCode = 0) {
   console.log(`
-Kuku Host CLI (Device: ${DEVICE_ID} | Broker: ${MQTT_URL})
+Kuku Host CLI (Device: ${DEVICE_ID} | Broker: ${new URL(MQTT_URL).host})
 
 Usage:
   node send.js <emotion> [ttl_secs]
@@ -61,12 +61,12 @@ if (sub === 'watch') {
     clean: true,
   });
   client.on('connect', () => {
-    console.log(`[WATCH] Connected to ${MQTT_URL} — subscribed to ${T.all} (Ctrl+C to stop)`);
+    console.log(`[WATCH] Connected to ${new URL(MQTT_URL).host} — subscribed to ${T.all} (Ctrl+C to stop)`);
     client.subscribe(T.all);
   });
   client.on('message', (topic, msg, pkt) => {
     const tag = pkt.retain ? ' [retained]' : '';
-    console.log(`[${new Date().toISOString()}] ${topic}${tag}: ${msg.toString()}`);
+    console.log(`[${new Date().toISOString()}] ${topic}${tag}: ${topic === T.command ? "[command]" : msg.toString()}`);
   });
   client.on('error', (err) => console.error('[WATCH] MQTT error:', err.message));
   return;
@@ -196,11 +196,11 @@ if (sub === 'emotion') {
 
 const rawJson = JSON.stringify(payload);
 if (Buffer.byteLength(rawJson, 'utf8') > CMD_MAX_BYTES) {
-  console.error(`Command exceeds ${CMD_MAX_BYTES}-byte firmware limit (${Buffer.byteLength(rawJson, 'utf8')} bytes): ${rawJson}`);
+  console.error(`Command exceeds ${CMD_MAX_BYTES}-byte firmware limit (${Buffer.byteLength(rawJson, 'utf8')} bytes)`);
   process.exit(1);
 }
 
-console.log(`Connecting to ${MQTT_URL} (Device: ${DEVICE_ID})...`);
+console.log(`Connecting to ${new URL(MQTT_URL).host} (Device: ${DEVICE_ID})...`);
 const client = mqtt.connect(MQTT_URL, {
   username: MQTT_USER,
   password: MQTT_PASSWORD,
@@ -234,7 +234,7 @@ client.on('connect', () => {
       return;
     }
     setTimeout(() => {
-      console.log(`Publishing -> ${T.command}: ${rawJson}`);
+      console.log(`Publishing -> ${T.command}`);
       if (payload.cmd === 'health' && payload.test === 'espreset') {
         client.publish(T.command, rawJson, { qos: 1, retain: false }, () => {
           console.log('ESP reset sent (device will drop and reconnect in ~10-15s).');

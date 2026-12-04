@@ -2,7 +2,7 @@
 // cloudflare/test_cloudflare_suite.mjs
 // Comprehensive test suite for Kuku Cloudflare Worker & Dashboard
 // Tests:
-//   1. Telegram Bot Token & API verification (@Hesamagentbot)
+//   1. Authentication checks using isolated test settings
 //   2. Command parser & schema validation (all 16 commands & aliases)
 //   3. MQTT 3.1.1 WebSocket binary packet encoder & broker connectivity
 //   4. Cloudflare Worker fetch() handler simulation (REST API & Telegram Webhook)
@@ -16,25 +16,19 @@ import { fileURLToPath } from "node:url";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
-// Read environment / dev.vars
-const devVarsPath = path.join(__dirname, "worker", ".dev.vars");
-let TELEGRAM_BOT_TOKEN = process.env.TELEGRAM_BOT_TOKEN;
-
-if (!TELEGRAM_BOT_TOKEN && fs.existsSync(devVarsPath)) {
-  const content = fs.readFileSync(devVarsPath, "utf8");
-  for (const line of content.split("\n")) {
-    const m = line.match(/^([A-Z_]+)\s*=\s*["']?([^"'\r\n]+)["']?/);
-    if (m && m[1] === "TELEGRAM_BOT_TOKEN") {
-      TELEGRAM_BOT_TOKEN = m[2].trim();
-      break;
-    }
+// Isolate both transports so running tests cannot command a robot or contact a bot.
+const DEVICE_ID = "test-device";
+const MQTT_WSS_URL = "wss://broker.invalid/mqtt";
+const published = [];
+globalThis.WebSocket = class {
+  constructor() { queueMicrotask(() => this.onopen()); }
+  send(bytes) {
+    if (bytes[0] === 0x10) queueMicrotask(() => this.onmessage({data: Uint8Array.of(32, 2, 0, 0).buffer}));
+    if (bytes[0] === 0x30) published.push(bytes);
   }
-}
-
-// Token must come from process.env.TELEGRAM_BOT_TOKEN or cloudflare/worker/.dev.vars (never hardcoded).
-
-const DEVICE_ID = "kuku-hbi1pql3a2a84p2k";
-const MQTT_WSS_URL = "wss://broker.emqx.io:8084/mqtt";
+  close() {}
+};
+globalThis.fetch = async () => new Response("{}");
 const COMMAND_TOPIC = `kuku/${DEVICE_ID}/command`;
 
 let passed = 0;
@@ -54,35 +48,6 @@ async function runTests() {
   console.log("==========================================================");
   console.log("  Kuku Cloudflare Architecture & Integration Test Suite");
   console.log("==========================================================\n");
-
-  // -------------------------------------------------------------------
-  // TEST SUITE 1: Telegram Bot API Verification
-  // -------------------------------------------------------------------
-  console.log("▶ [1/5] Testing Telegram Bot API Token & Connectivity...");
-  if (!TELEGRAM_BOT_TOKEN) {
-    console.log("  ⚠️ [SKIP] TELEGRAM_BOT_TOKEN not set in env or cloudflare/worker/.dev.vars; skipping live Telegram API check.");
-  } else {
-    try {
-      const res = await fetch(`https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/getMe`);
-      const data = await res.json();
-      assert.strictEqual(data.ok, true, "Telegram getMe failed: " + data.description);
-      assert.strictEqual(data.result.is_bot, true, "Account is not a bot");
-      console.log(`      Bot ID: ${data.result.id}, Username: @${data.result.username}, Name: "${data.result.first_name}"`);
-      report(`Telegram Token Valid (@${data.result.username})`, true);
-    } catch (e) {
-      report("Telegram Token Valid", false, e);
-    }
-
-    try {
-      const res = await fetch(`https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/getWebhookInfo`);
-      const data = await res.json();
-      assert.strictEqual(data.ok, true, "Telegram getWebhookInfo failed");
-      console.log(`      Current Webhook URL: "${data.result.url || "(none/polling mode)"}"`);
-      report("Telegram Webhook Info Queried", true);
-    } catch (e) {
-      report("Telegram Webhook Info Queried", false, e);
-    }
-  }
 
   // -------------------------------------------------------------------
   // TEST SUITE 2: Command Parser & Schema Validation
@@ -175,13 +140,29 @@ async function runTests() {
     DEVICE_ID,
     MQTT_WSS_URL,
     TOPIC_PREFIX: "kuku",
-    TELEGRAM_BOT_TOKEN,
-    CLOUDFLARE_ACCOUNT_ID: "767ce92674d0bd477eef696c995faf16"
+    MQTT_USER: "test", MQTT_PASSWORD: "test", COMMAND_TOKEN: "test-command",
+    TELEGRAM_WEBHOOK_SECRET: "test-hook", TELEGRAM_CHAT_ID: "999999999", TELEGRAM_BOT_TOKEN: "test-bot"
   };
 
   const mockCtx = {
     waitUntil: (p) => p.catch(() => {})
   };
+
+  const originalCount = published.length;
+  for (const [route, headers, env, status] of [
+    ["/api/command", {}, mockEnv, 403],
+    ["/api/command", {Authorization: "Bearer "}, {...mockEnv, COMMAND_TOKEN: ""}, 403],
+    ["/api/command", {Authorization: "Bearer test-command"}, {...mockEnv, MQTT_PASSWORD: ""}, 503],
+    ["/webhook", {}, mockEnv, 403],
+    ["/webhook", {"X-Telegram-Bot-Api-Secret-Token": mockEnv.TELEGRAM_WEBHOOK_SECRET}, mockEnv, 403],
+    ["/other", {}, mockEnv, 404]
+  ]) {
+    const req = new Request("https://controller.invalid" + route, {method: "POST", headers,
+      body: JSON.stringify({message: {text: "center", chat: {id: 1, type: "private"}, from: {id: 1}}})});
+    assert.equal((await worker.fetch(req, env, mockCtx)).status, status);
+  }
+  assert.equal(published.length, originalCount);
+  report("Rejected requests produce no MQTT publish", true);
 
   // 4a. Health Check
   try {
@@ -190,8 +171,8 @@ async function runTests() {
     assert.strictEqual(res.status, 200, "Health endpoint must return 200");
     const json = await res.json();
     assert.strictEqual(json.status, "online");
-    assert.strictEqual(json.deviceId, DEVICE_ID);
-    assert.strictEqual(json.accountId, "767ce92674d0bd477eef696c995faf16");
+    assert.ok(!("deviceId" in json));
+    assert.ok(!("accountId" in json));
     report("Worker GET /api/health", true);
   } catch (e) {
     report("Worker GET /api/health", false, e);
@@ -201,7 +182,7 @@ async function runTests() {
   try {
     const req = new Request("https://kuku-controller.workers.dev/api/command", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: { Authorization: `Bearer ${mockEnv.COMMAND_TOKEN}` },
       body: JSON.stringify({ action: "center" })
     });
     const res = await worker.fetch(req, mockEnv, mockCtx);
@@ -209,7 +190,7 @@ async function runTests() {
     const json = await res.json();
     assert.strictEqual(json.ok, true);
     assert.strictEqual(json.topic, COMMAND_TOPIC);
-    assert.strictEqual(json.payload.action, "center");
+    assert.ok(new TextDecoder().decode(published.at(-1)).includes('"action":"center"'));
     report("Worker REST POST /api/command ({ action: 'center' })", true);
   } catch (e) {
     report("Worker REST POST /api/command", false, e);
@@ -219,12 +200,12 @@ async function runTests() {
   try {
     const req = new Request("https://kuku-controller.workers.dev/webhook", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: { "X-Telegram-Bot-Api-Secret-Token": mockEnv.TELEGRAM_WEBHOOK_SECRET },
       body: JSON.stringify({
         update_id: 100001,
         message: {
           message_id: 1,
-          chat: { id: 999999999 },
+          chat: { id: 999999999, type: "private" }, from: { id: 999999999 },
           text: "/help"
         }
       })
@@ -240,12 +221,12 @@ async function runTests() {
   try {
     const req = new Request("https://kuku-controller.workers.dev/webhook", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: { "X-Telegram-Bot-Api-Secret-Token": mockEnv.TELEGRAM_WEBHOOK_SECRET },
       body: JSON.stringify({
         update_id: 100002,
         message: {
           message_id: 2,
-          chat: { id: 999999999 },
+          chat: { id: 999999999, type: "private" }, from: { id: 999999999 },
           text: "fwd 1200"
         }
       })

@@ -1,13 +1,12 @@
 # =====================================================================
 # deploy_cloudflare.ps1 -- Automated Cloudflare Deployment for Kuku
-# Account: 767ce92674d0bd477eef696c995faf16
 # =====================================================================
 
 $ErrorActionPreference = "Stop"
 $ScriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 
 Write-Host "==========================================================" -ForegroundColor Cyan
-Write-Host "  Kuku Robot Cloudflare Deployment (Account: 767ce92674d0bd477eef696c995faf16)" -ForegroundColor Cyan
+Write-Host "  Kuku Robot Cloudflare Deployment" -ForegroundColor Cyan
 Write-Host "==========================================================" -ForegroundColor Cyan
 
 # 1. Deploy Cloudflare Worker (Telegram Bot & REST API)
@@ -16,7 +15,10 @@ Set-Location -Path "$ScriptDir\worker"
 
 # Check if wrangler is available
 try {
-    npx wrangler deploy
+    npm ci
+    if ($LASTEXITCODE -ne 0) { throw "Dependency installation failed" }
+    npx --no-install wrangler deploy
+    if ($LASTEXITCODE -ne 0) { throw "Wrangler failed" }
     Write-Host "[OK] Cloudflare Worker deployed successfully!" -ForegroundColor Green
 } catch {
     Write-Host "[ERROR] Failed to deploy Worker. Ensure you ran 'npx wrangler login' first." -ForegroundColor Red
@@ -28,7 +30,8 @@ Write-Host "`n[2/2] Deploying Cloudflare Pages Dashboard..." -ForegroundColor Ye
 Set-Location -Path "$ScriptDir\dashboard"
 
 try {
-    npx wrangler pages deploy . --project-name=kuku-dashboard
+    & "$ScriptDir\worker\node_modules\.bin\wrangler.cmd" pages deploy . --project-name=kuku-dashboard
+    if ($LASTEXITCODE -ne 0) { throw "Wrangler failed" }
     Write-Host "[OK] Cloudflare Pages Dashboard deployed successfully!" -ForegroundColor Green
 } catch {
     Write-Host "[ERROR] Failed to deploy Pages dashboard." -ForegroundColor Red
@@ -38,6 +41,6 @@ try {
 Write-Host "`n==========================================================" -ForegroundColor Cyan
 Write-Host "  Cloudflare Deployment Complete!" -ForegroundColor Green
 Write-Host "  Telegram Webhook Setup:" -ForegroundColor Yellow
-Write-Host "  https://api.telegram.org/bot<YOUR_BOT_TOKEN>/setWebhook?url=https://kuku-controller.<your-subdomain>.workers.dev" -ForegroundColor White
+Write-Host "  Follow cloudflare/README.md to configure secrets and register the webhook." -ForegroundColor White
 Write-Host "==========================================================" -ForegroundColor Cyan
 

@@ -129,7 +129,7 @@ export async function publishMqttWss(brokerWssUrl, topic, payload, options = {})
 
         // 0x20 = CONNACK
         if (pktType === 0x20) {
-          const returnCode = u8.length >= 4 ? u8[3] : 0;
+          const returnCode = u8.length === 4 && u8[1] === 2 ? u8[3] : 255;
           if (returnCode !== 0) {
             cleanup();
             reject(new Error(`MQTT broker rejected connection: code 0x${returnCode.toString(16)}`));

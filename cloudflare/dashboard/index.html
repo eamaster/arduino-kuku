@@ -6,7 +6,7 @@
   <title>Kuku Robot — Cloudflare Live Monitor & Controller</title>
   <link rel="icon" href="data:,">
   <!-- MQTT.js over WebSocket -->
-  <script src="https://unpkg.com/mqtt/dist/mqtt.min.js"></script>
+  <script src="https://unpkg.com/mqtt@5.15.2/dist/mqtt.min.js" integrity="sha384-haZiwxTLortiFcYMBEEE1+8ayC+o18YtuwHZv+4WQHoPaLzRjwOV6h7Vva5iLSCZ" crossorigin="anonymous"></script>
   <style>
     :root {
       --bg: #0b1118;
@@ -750,16 +750,19 @@
       <h3 style="color:var(--teal-light)">⚙️ Controller Settings</h3>
       <div>
         <label style="font-size:0.85rem; color:var(--text-muted); display:block; margin-bottom:4px;">Device ID</label>
-        <input type="text" id="cfgDeviceId" value="kuku-hbi1pql3a2a84p2k">
+        <input type="text" id="cfgDeviceId" >
       </div>
       <div>
         <label style="font-size:0.85rem; color:var(--text-muted); display:block; margin-bottom:4px;">MQTT WSS Broker</label>
-        <input type="text" id="cfgBrokerUrl" value="wss://broker.emqx.io:8084/mqtt">
+        <input type="text" id="cfgBrokerUrl" placeholder="wss://your-broker/mqtt">
       </div>
       <div>
         <label style="font-size:0.85rem; color:var(--text-muted); display:block; margin-bottom:4px;">Cloudflare Worker API (Optional)</label>
         <input type="text" id="cfgWorkerUrl" placeholder="https://kuku-controller.your-subdomain.workers.dev">
       </div>
+      <label>MQTT username<input id="mqttUser" autocomplete="off"></label>
+      <label>MQTT password<input id="mqttPass" type="password" autocomplete="off"></label>
+      <label>Worker command token<input id="commandToken" type="password" autocomplete="off"></label>
       <div class="modal-actions">
         <button class="btn-cancel" onclick="closeSettings()">Cancel</button>
         <button class="btn-save" onclick="saveSettings()">Save & Reconnect</button>
@@ -768,7 +771,7 @@
   </div>
 
   <footer>
-    Cloudflare Edge Dashboard · Account <code>767ce92674d0bd477eef696c995faf16</code> · Zero-VPS Serverless Operation
+    Cloudflare Edge Dashboard · Zero-VPS Serverless Operation
   </footer>
 
   <script>
@@ -788,9 +791,9 @@
 
     // Configuration defaults with localStorage persistence
     const config = {
-      deviceId: localStorage.getItem('kuku_deviceId') || 'kuku-hbi1pql3a2a84p2k',
-      brokerUrl: localStorage.getItem('kuku_brokerUrl') || 'wss://broker.emqx.io:8084/mqtt',
-      workerUrl: localStorage.getItem('kuku_workerUrl') || 'https://kuku-controller.smah0085.workers.dev'
+      deviceId: localStorage.getItem('kuku_private_deviceId') || '',
+      brokerUrl: localStorage.getItem('kuku_private_brokerUrl') || '',
+      workerUrl: localStorage.getItem('kuku_private_workerUrl') || ''
     };
 
     let client = null;
@@ -821,11 +824,17 @@
       const badge = document.getElementById('mqttBadge');
       const text = document.getElementById('mqttStatusText');
       badge.className = 'badge disconnected';
+      client = null;
+      const {username, password} = config;
+      if (!config.deviceId || !config.brokerUrl || !username || !password) {
+        text.textContent = 'Configure MQTT in Settings';
+        return;
+      }
       text.textContent = 'Connecting...';
 
       const clientId = 'cf-dash-' + Date.now().toString(36);
       client = mqtt.connect(config.brokerUrl, {
-        clientId: clientId,
+        username, password, clientId,
         clean: true,
         reconnectPeriod: 3000
       });
@@ -1075,12 +1084,13 @@
     function sendCommand(payload) {
       if (!client || !client.connected) {
         console.warn('MQTT not connected; attempting HTTP worker fallback if configured');
-        if (config.workerUrl) {
+        if (config.workerUrl && config.token) {
           fetch(config.workerUrl + '/api/command', {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
+            redirect: 'error',
+            headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + config.token },
             body: JSON.stringify(payload)
-          }).catch(console.error);
+          }).then(r => { if (!r.ok) throw new Error("Command rejected"); }).catch(e => { document.getElementById("mqttStatusText").textContent = e.message; });
         }
         return;
       }
@@ -1361,12 +1371,21 @@
       document.getElementById('settingsModal').classList.remove('open');
     }
     function saveSettings() {
+      const broker = document.getElementById('cfgBrokerUrl').value.trim();
+      const worker = document.getElementById('cfgWorkerUrl').value.trim();
+      if ((broker && !/^wss:\/\//i.test(broker)) || (worker && !/^https:\/\//i.test(worker))) {
+        alert('Use wss:// for MQTT and https:// for the Worker.');
+        return;
+      }
+      config.username = document.getElementById('mqttUser').value;
+      config.password = document.getElementById('mqttPass').value;
+      config.token = document.getElementById('commandToken').value;
       config.deviceId = document.getElementById('cfgDeviceId').value.trim();
       config.brokerUrl = document.getElementById('cfgBrokerUrl').value.trim();
       config.workerUrl = document.getElementById('cfgWorkerUrl').value.trim();
-      localStorage.setItem('kuku_deviceId', config.deviceId);
-      localStorage.setItem('kuku_brokerUrl', config.brokerUrl);
-      localStorage.setItem('kuku_workerUrl', config.workerUrl);
+      localStorage.setItem('kuku_private_deviceId', config.deviceId);
+      localStorage.setItem('kuku_private_brokerUrl', config.brokerUrl);
+      localStorage.setItem('kuku_private_workerUrl', config.workerUrl);
       closeSettings();
       connectMqtt();
     }
@@ -1418,6 +1437,7 @@
       }
       const part = Number(j.part || 1);
       const of = Number(j.of || 1);
+      if (!Number.isInteger(of) || of < 1 || of > 64 || !Number.isInteger(part) || part < 1 || part > of) return;
       wifiScanBuffer.of = of;
       wifiScanBuffer.parts.set(part, Array.isArray(j.aps) ? j.aps : []);
       if (wifiScanBuffer.parts.size >= of) {
@@ -1460,7 +1480,7 @@
         const lock = Number(ecn) > 0 ? '🔒' : '🔓';
         return `<div class="ap-item ${isSel ? 'selected' : ''}" data-ssid="${escapeHtml(ssid)}" onclick="selectWifiAp(this.dataset.ssid)">
           <span>${lock} <strong>${escapeHtml(ssid)}</strong> ${isCurrent ? '<span class="status-pill pill-safe" style="margin-left:4px;">ACTIVE</span>' : ''}</span>
-          <span class="ap-meta">ch ${ch} · ${rssi} dBm</span>
+          <span class="ap-meta">ch ${Number(ch)} · ${Number(rssi)} dBm</span>
         </div>`;
       }).join('');
     }
