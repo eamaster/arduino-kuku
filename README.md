@@ -28,7 +28,7 @@ Over Wi-Fi and MQTT, Kuku connects directly to cloud or LAN brokers to pair with
 
 ## 1. System Architecture
 
-### Primary Topology: Private MQTT Broker
+### Primary Topology: Private MQTT Broker (PC-Independent & Multi-Cloud)
 
 The ESP-01 connects to an authenticated MQTT listener on an isolated LAN. Remote operators use an authenticated TLS endpoint with device-scoped broker permissions.
 
@@ -380,7 +380,7 @@ Runs `AT+CWLAP` while keeping MQTT TCP open (~8–12 s) and publishes chunked AP
 
 ## 7. Cloudflare Serverless Extension (`cloudflare/`)
 
-See the [Cloudflare deployment guide](./cloudflare/README.md) for required bindings and broker configuration.
+For teleoperation and real-time monitoring without a paid VPS or VPN, Kuku provides a Cloudflare serverless extension linked to your Cloudflare account.
 
 ### Architecture Overview
 
@@ -439,7 +439,9 @@ cd cloudflare
 bash deploy_cloudflare.sh
 ```
 
-Configure the Worker bindings and Telegram webhook using the [deployment guide](./cloudflare/README.md).
+### Register Telegram Bot Webhook
+
+Follow the [deployment guide](./cloudflare/README.md#step-4-register-telegram-webhook) to register the webhook with its secret token.
 
 ---
 
@@ -656,7 +658,7 @@ Install via Arduino IDE Library Manager or `arduino-cli lib install`:
 
 ### Configure Credentials & Flash Firmware
 
-1. Copy [`KukuMega/secrets.example.h`](./KukuMega/secrets.example.h) to `KukuMega/secrets.h` and fill in `WIFI_SSID`, `WIFI_PASSWORD`, `MQTT_HOST`, `MQTT_PORT`, `DEVICE_ID`, and `MQTT_CLIENT_ID`.
+1. Copy [`KukuMega/secrets.example.h`](./KukuMega/secrets.example.h) to `KukuMega/secrets.h` and fill in `WIFI_SSID`, `WIFI_PASSWORD`, `MQTT_HOST`, `MQTT_PORT`, `MQTT_USER`, `MQTT_PASSWORD`, `DEVICE_ID`, and `MQTT_CLIENT_ID`.
 2. Compile and upload for **Arduino Mega 1280** (`arduino:avr:mega:cpu=atmega1280`):
 
 ```powershell
@@ -695,7 +697,7 @@ Each sketch in [`diagnostics/`](./diagnostics) compiles standalone in Arduino ID
 | Sketch | What It Isolates & Verifies |
 | :--- | :--- |
 | [`MegaESP_Diagnostic`](./diagnostics/MegaESP_Diagnostic/MegaESP_Diagnostic.ino) | Tests `Serial2` (`D16/D17`) ESP-01 communication at `115200` (auto-healing `9600` modules via `AT+UART_DEF`), checks `AT+GMR` & `AT+CWLAP`, and drops into live AT passthrough. |
-| [`EspNetProbe`](./diagnostics/EspNetProbe/EspNetProbe.ino) | Joins Wi-Fi, extracts `ESP_GATEWAY` from `AT+CIPSTA?`, and tests raw TCP `AT+CIPSTART` to `MQTT_HOST:MQTT_PORT`, `mqtt.example.com:1883`, gateway `:80`, and `1.1.1.1:443`. |
+| [`EspNetProbe`](./diagnostics/EspNetProbe/EspNetProbe.ino) | Joins Wi-Fi, extracts `ESP_GATEWAY` from `AT+CIPSTA?`, and tests raw TCP `AT+CIPSTART` to `MQTT_HOST:MQTT_PORT`, `broker.emqx.io:1883`, gateway `:80`, and `1.1.1.1:443`. |
 | [`ServoPulseTest`](./diagnostics/ServoPulseTest/ServoPulseTest.ino) | Runs a 10-frame Timer1 electrical scope test on `SERV_2` (`D9`) and `SER1` (`D10`), followed by bounded `150° / 90° / 30°` 50 Hz pulse verification. |
 | [`MotorOnlyTest`](./diagnostics/MotorOnlyTest/MotorOnlyTest.ino) | Drives L293D terminals `M2`, `M3`, `M4`, and `M1` individually at `976 Hz` Fast PWM while dumping `MOTORENABLE`, `OCR1A`, and `OCR3C`. |
 | [`LM35_Buzzer_Test`](./diagnostics/LM35_Buzzer_Test/LM35_Buzzer_Test.ino) | Exercises the `D22` passive buzzer (`2000 Hz` / `1000 Hz` + Timer2 reclaim) and cross-checks `A0` LM35 readings under `DEFAULT` (5V) vs `INTERNAL1V1` (1.1V). |

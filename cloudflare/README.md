@@ -80,13 +80,25 @@ Wrangler will output:
 - **Worker URL:** `https://kuku-controller.<your-subdomain>.workers.dev`
 - **Pages URL:** `https://kuku-dashboard.pages.dev`
 
-### Configure the controller and Telegram
+### Step 3: Set Telegram Bot Secret Token
 
-From `cloudflare/worker`, use `npx wrangler secret put NAME` for each binding listed in `.dev.vars.example`. Use separate randomly generated values for `COMMAND_TOKEN` and `TELEGRAM_WEBHOOK_SECRET`. Set `TELEGRAM_CHAT_ID` to the numeric ID of the private Telegram user authorized to operate the robot. Register the HTTPS Worker URL ending in `/webhook` with Telegram’s `setWebhook` API, passing the same webhook secret in its `secret_token` field.
+Store your Telegram Bot Token in Cloudflare's secure encrypted secret storage:
+```bash
+cd cloudflare/worker
+npx wrangler secret put TELEGRAM_BOT_TOKEN
+```
+When prompted, paste your Telegram Bot Token (from `@BotFather`). Configure the remaining bindings in `.dev.vars.example` the same way. Use separate random values for `COMMAND_TOKEN` and `TELEGRAM_WEBHOOK_SECRET`, and set `TELEGRAM_CHAT_ID` to the authorized operator’s private chat ID.
 
-Set `MQTT_WSS_URL` to your authenticated broker’s WSS endpoint. Disable anonymous access on the broker, and restrict each account to the device topics and publish/subscribe operations it needs. On the ESP’s isolated LAN, configure the private broker address and credentials in `KukuMega/secrets.h`. Keep plain MQTT inside that network. Remote clients use TLS.
+### Step 4: Register Telegram Webhook
 
-Open Settings in the dashboard and enter the device ID, broker URL and MQTT credentials. For REST fallback also enter the HTTPS Worker URL and command token. Credentials must be re-entered after reloading the page.
+Register your Worker’s HTTPS `/webhook` URL with Telegram’s `setWebhook` API. Pass `TELEGRAM_WEBHOOK_SECRET` as the `secret_token` field.
+
+Telegram will respond with:
+```json
+{"ok": true, "result": true, "description": "Webhook was set"}
+```
+
+---
 
 ## 4. REST API Reference
 
@@ -100,3 +112,14 @@ The Cloudflare Worker requires an `Authorization: Bearer <COMMAND_TOKEN>` header
 | `/api/command` | `POST` | Raw Kuku protocol command | `{"v": 1, "cmd": "robot", "speed": 255}` |
 
 ---
+
+## 5. Security & Zero-Cost Guarantees
+
+1. **Free Tier Limits**:
+   - Cloudflare Workers: Up to **100,000 requests/day** for free (more than enough for 24/7 personal robot teleoperation).
+   - Cloudflare Pages: **Unlimited** static bandwidth and requests for free.
+   - Use a private broker with anonymous access disabled and device-scoped permissions. Keep plain MQTT on the isolated LAN and use TLS for remote clients.
+2. **Zero Credentials in Code**:
+   - Secrets are managed via `npx wrangler secret put`.
+   - Enter broker credentials and the optional Worker command token in dashboard Settings after each reload.
+
