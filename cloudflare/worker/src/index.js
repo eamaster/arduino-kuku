@@ -4,12 +4,7 @@
 // =====================================================================
 
 import { publishMqttWss } from "./mqtt.js";
-import { resolveCommand, HELP_TEXT } from "./commands.js";
-
-// Safe fallbacks if environment variables are not bound
-const DEFAULT_DEVICE_ID = "kuku-hbi1pql3a2a84p2k";
-const DEFAULT_MQTT_WSS = "wss://broker.emqx.io:8084/mqtt";
-const DEFAULT_TOPIC_PREFIX = "kuku";
+import { resolveCommand } from "./commands.js";
 
 async function sendTelegramReply(botToken, chatId, text) {
   if (!botToken || !chatId) return;
@@ -28,11 +23,11 @@ async function sendTelegramReply(botToken, chatId, text) {
 export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
-    const deviceId = env.DEVICE_ID || DEFAULT_DEVICE_ID;
-    const mqttWss = env.MQTT_WSS_URL || DEFAULT_MQTT_WSS;
-    const topicPrefix = env.TOPIC_PREFIX || DEFAULT_TOPIC_PREFIX;
-    const botToken = env.TELEGRAM_BOT_TOKEN || "";
-    const commandTopic = `${topicPrefix}/${deviceId}/command`;
+    const botToken = env.TELEGRAM_BOT_TOKEN;
+    const commandTopic = `${env.TOPIC_PREFIX || "kuku"}/${env.DEVICE_ID}/command`;
+    const publish = payload => publishMqttWss(env.MQTT_WSS_URL, commandTopic, payload, {
+      username: env.MQTT_USER, password: env.MQTT_PASSWORD
+    });
 
     // CORS preflight
     if (request.method === "OPTIONS") {
@@ -52,45 +47,48 @@ export default {
     };
 
     // 1. Health / Status check: GET /api/health or GET /api/status
-    if (url.pathname === "/api/health" || url.pathname === "/api/status") {
+    if (request.method === "GET" && ["/api/health", "/api/status"].includes(url.pathname)) {
       return new Response(
         JSON.stringify({
           status: "online",
           service: "kuku-cloudflare-controller",
-          accountId: env.CLOUDFLARE_ACCOUNT_ID || "767ce92674d0bd477eef696c995faf16",
-          deviceId,
-          brokerWss: mqttWss,
-          commandTopic,
-          telegramBotConfigured: Boolean(botToken),
           timestamp: new Date().toISOString()
         }),
         { headers: corsHeaders }
       );
     }
 
+    if (request.method === "GET" && url.pathname === "/") {
+      return new Response("Kuku Cloudflare Controller");
+    }
+    const command = url.pathname === "/api/command";
+    const webhook = ["/", "/webhook", "/api/telegram"].includes(url.pathname);
+    if (request.method !== "POST" || !(command || webhook)) return new Response("Not found", { status: 404 });
+
+    const authorized = command
+      ? env.COMMAND_TOKEN && request.headers.get("Authorization") === `Bearer ${env.COMMAND_TOKEN}`
+      : env.TELEGRAM_WEBHOOK_SECRET && request.headers.get("X-Telegram-Bot-Api-Secret-Token") === env.TELEGRAM_WEBHOOK_SECRET;
+    if (!authorized) return new Response("Forbidden", { status: 403, headers: corsHeaders });
+    if (!env.DEVICE_ID || !env.MQTT_WSS_URL?.startsWith("wss://") || !env.MQTT_USER || !env.MQTT_PASSWORD) {
+      return new Response("Controller configuration incomplete", { status: 503, headers: corsHeaders });
+    }
+
     // 2. Direct REST API Command: POST /api/command
-    if (url.pathname === "/api/command" && request.method === "POST") {
+    if (command) {
       try {
         const body = await request.json();
         let payloadToPublish = null;
 
         // If body has direct action (e.g. { action: "fwd", ms: 1000 })
-        if (body.action) {
+        if (body.v === 1 && (body.cmd || body.emotion)) {
+          payloadToPublish = body;
+        } else if (body.action) {
           const resolved = resolveCommand(`${body.action} ${body.ms || ""}`);
-          payloadToPublish = resolved.payload || {
-            v: 1,
-            cmd: "robot",
-            mode: "manual",
-            action: body.action,
-            ms: body.ms || 1000
-          };
+          payloadToPublish = resolved.payload;
         } else if (body.text) {
           // Natural language or slash command (e.g. { text: "robot on" })
           const resolved = resolveCommand(body.text);
           payloadToPublish = resolved.payload;
-        } else if (body.v && (body.cmd || body.emotion)) {
-          // Pre-formatted Kuku JSON payload
-          payloadToPublish = body;
         }
 
         if (!payloadToPublish) {
@@ -100,26 +98,25 @@ export default {
           );
         }
 
-        const res = await publishMqttWss(mqttWss, commandTopic, payloadToPublish);
+        const res = await publish(payloadToPublish);
         return new Response(
           JSON.stringify({
             ok: true,
             topic: commandTopic,
-            payload: payloadToPublish,
             durationMs: res.durationMs
           }),
           { headers: corsHeaders }
         );
       } catch (err) {
         return new Response(
-          JSON.stringify({ ok: false, error: err.message || "Failed to publish MQTT command" }),
+          JSON.stringify({ ok: false, error: "Failed to process command" }),
           { status: 500, headers: corsHeaders }
         );
       }
     }
 
     // 3. Telegram Webhook: POST /webhook or POST /api/telegram (or POST /)
-    if (request.method === "POST") {
+    if (webhook) {
       try {
         const update = await request.json();
         const msg = update.message || update.edited_message;
@@ -129,6 +126,10 @@ export default {
         }
 
         const chatId = msg.chat.id;
+        const owner = env.TELEGRAM_CHAT_ID;
+        if (!owner || msg.chat.type !== "private" || String(chatId) !== owner || String(msg.from?.id) !== owner) {
+          return new Response("Forbidden", { status: 403 });
+        }
         const text = msg.text.trim();
         const resolved = resolveCommand(text);
 
@@ -142,37 +143,19 @@ export default {
         ctx.waitUntil(
           (async () => {
             try {
-              await publishMqttWss(mqttWss, commandTopic, resolved.payload);
+              await publish(resolved.payload);
               await sendTelegramReply(botToken, chatId, `✅ ${resolved.replyText}`);
             } catch (err) {
-              await sendTelegramReply(botToken, chatId, `⚠️ Command error: ${err.message}`);
+              await sendTelegramReply(botToken, chatId, "⚠️ Command delivery failed");
             }
           })()
         );
 
         return new Response("OK", { status: 200 });
       } catch (err) {
-        return new Response(`Error: ${err.message}`, { status: 500 });
+        return new Response("Invalid update", { status: 500 });
       }
     }
 
-    // Default GET / response
-    return new Response(
-      `<!DOCTYPE html>
-<html>
-<head><title>Kuku Cloudflare Controller</title><meta charset="utf-8"></head>
-<body style="font-family:sans-serif;max-width:650px;margin:40px auto;line-height:1.6;padding:0 20px;">
-  <h2>🤖 Kuku Cloudflare Serverless Controller</h2>
-  <p><strong>Status:</strong> Active</p>
-  <p><strong>Device ID:</strong> <code>${deviceId}</code></p>
-  <p><strong>MQTT Broker:</strong> <code>${mqttWss}</code></p>
-  <p><strong>Command Topic:</strong> <code>${commandTopic}</code></p>
-  <hr>
-  <p>Use the Telegram Bot or Cloudflare Pages Dashboard to monitor and control your robot.</p>
-</body>
-</html>`,
-      { headers: { "Content-Type": "text/html" } }
-    );
   }
 };
-

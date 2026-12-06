@@ -2,8 +2,7 @@
 
 This directory contains the **serverless Cloudflare extension** for Kuku Mega, providing **100% free, zero-VPS, zero-VPN** remote monitoring and teleoperation alongside or replacing the traditional Linux VPS / OpenClaw setup.
 
-- **Cloudflare Account ID:** `767ce92674d0bd477eef696c995faf16`
-- **Architecture:** Cloudflare Workers (Telegram Webhook & REST API) + Cloudflare Pages (Real-Time HTML5 Radar Dashboard) + Public MQTT Broker (`broker.emqx.io`).
+- **Architecture:** Cloudflare Workers (Telegram Webhook & REST API) + Cloudflare Pages (Real-Time HTML5 Radar Dashboard) + an authenticated MQTT broker.
 
 ---
 
@@ -17,9 +16,9 @@ flowchart TD
         MEGA <--> ESP
     end
 
-    BROKER(("MQTT Broker<br/>broker.emqx.io<br/>TCP :1883 / WSS :8084"))
+    BROKER(("MQTT Broker<br/>mqtt.example.com<br/>TCP :1883 / WSS :8084"))
 
-    subgraph Cloudflare["Cloudflare Edge (Account: 767ce92674d0bd477eef696c995faf16)"]
+    subgraph Cloudflare["Cloudflare Edge"]
         CF_WORKER["Cloudflare Worker<br/>(kuku-controller)<br/>Telegram Bot & REST API"]
         CF_PAGES["Cloudflare Pages<br/>(kuku-dashboard)<br/>Live Radar & D-Pad Web App"]
     end
@@ -42,9 +41,9 @@ flowchart TD
 
 - **`worker/`**: Cloudflare Worker running on edge nodes worldwide:
   - `src/index.js`: Serverless routing for Telegram Webhooks and REST API (`/api/command`, `/api/health`).
-  - `src/mqtt.js`: Ultra-lightweight, zero-dependency MQTT 3.1.1 client running over WebSockets (`wss://broker.emqx.io:8084/mqtt`).
+  - `src/mqtt.js`: Ultra-lightweight, zero-dependency MQTT 3.1.1 client running over WebSockets (`wss://mqtt.example.com:8084/mqtt`).
   - `src/commands.js`: Unified natural language and slash command parser (identical logic to `vps/kuku-direct-control`).
-  - `wrangler.toml`: Cloudflare deployment config with Account ID `767ce92674d0bd477eef696c995faf16`.
+  - `wrangler.toml`: Cloudflare deployment config.
 - **`dashboard/`**: Cloudflare Pages web application:
   - `index.html`: Responsive, standalone dashboard with a $180^\circ$ semi-circular radar canvas (highlighting $45^\circ$ to $135^\circ$ safe sweep), interactive D-Pad, speed slider, LCD face & speech bubble mirror, and live sensor cards.
   - `_headers`: Security and CORS headers for Cloudflare Pages.
@@ -61,7 +60,7 @@ From your terminal, run:
 ```bash
 npx wrangler login
 ```
-This opens your browser to authenticate with your Cloudflare account (`767ce92674d0bd477eef696c995faf16`).
+This opens your browser to authenticate with your Cloudflare account.
 
 ### Step 2: Deploy Worker & Pages
 
@@ -88,14 +87,12 @@ Store your Telegram Bot Token in Cloudflare's secure encrypted secret storage:
 cd cloudflare/worker
 npx wrangler secret put TELEGRAM_BOT_TOKEN
 ```
-When prompted, paste your Telegram Bot Token (from `@BotFather`).
+When prompted, paste your Telegram Bot Token (from `@BotFather`). Configure the remaining bindings in `.dev.vars.example` the same way. Use separate random values for `COMMAND_TOKEN` and `TELEGRAM_WEBHOOK_SECRET`, and set `TELEGRAM_CHAT_ID` to the authorized operator’s private chat ID.
 
 ### Step 4: Register Telegram Webhook
 
-Point your Telegram bot to your new Cloudflare Worker URL:
-```bash
-curl -X POST "https://api.telegram.org/bot<YOUR_BOT_TOKEN>/setWebhook?url=https://kuku-controller.<your-subdomain>.workers.dev"
-```
+Register your Worker’s HTTPS `/webhook` URL with Telegram’s `setWebhook` API. Pass `TELEGRAM_WEBHOOK_SECRET` as the `secret_token` field.
+
 Telegram will respond with:
 ```json
 {"ok": true, "result": true, "description": "Webhook was set"}
@@ -105,7 +102,7 @@ Telegram will respond with:
 
 ## 4. REST API Reference
 
-The Cloudflare Worker exposes a public REST API for programmatic control:
+The Cloudflare Worker requires an `Authorization: Bearer <COMMAND_TOKEN>` header for every command. Health is public.
 
 | Endpoint | Method | Description | Example Payload |
 | :--- | :--- | :--- | :--- |
@@ -121,8 +118,8 @@ The Cloudflare Worker exposes a public REST API for programmatic control:
 1. **Free Tier Limits**:
    - Cloudflare Workers: Up to **100,000 requests/day** for free (more than enough for 24/7 personal robot teleoperation).
    - Cloudflare Pages: **Unlimited** static bandwidth and requests for free.
-   - Public EMQX Broker: Free MQTT over TCP `:1883` and WebSocket `:8084`.
+   - Use a private broker with anonymous access disabled and device-scoped permissions. Keep plain MQTT on the isolated LAN and use TLS for remote clients.
 2. **Zero Credentials in Code**:
    - Secrets are managed via `npx wrangler secret put`.
-   - Device IDs and broker URLs are parameterized through `wrangler.toml` and `localStorage`.
+   - Enter broker credentials and the optional Worker command token in dashboard Settings after each reload.
 

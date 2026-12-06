@@ -924,14 +924,8 @@ private:
         // Use MQTT_CLIENT_ID for the broker session — NOT DEVICE_ID.
         // DEVICE_ID is only for topic paths. Sharing Client ID with MQTTX
         // causes "Session taken over (Code: 142)".
-        bool ok;
-        if (strlen(MQTT_USER) > 0) {
-            ok = mqttClient.connect(MQTT_CLIENT_ID, MQTT_USER, MQTT_PASSWORD,
-                                    topicStatus, 0, true, willMsg);
-        } else {
-            ok = mqttClient.connect(MQTT_CLIENT_ID, nullptr, nullptr,
-                                    topicStatus, 0, true, willMsg);
-        }
+        const bool ok = MQTT_USER[0] && MQTT_PASSWORD[0] &&
+            mqttClient.connect(MQTT_CLIENT_ID, MQTT_USER, MQTT_PASSWORD, topicStatus, 0, true, willMsg);
 
         if (ok) {
             mqttConnected_ = true;
