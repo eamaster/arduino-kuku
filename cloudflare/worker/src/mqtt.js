@@ -9,7 +9,7 @@
  * @param {number} len
  * @returns {number[]}
  */
-function encodeRemainingLength(len) {
+export function encodeRemainingLength(len) {
   const bytes = [];
   do {
     let digit = len % 128;
@@ -27,7 +27,7 @@ function encodeRemainingLength(len) {
  * @param {string} [password]
  * @returns {Uint8Array}
  */
-function makeConnectPacket(clientId, username, password) {
+export function makeConnectPacket(clientId, username, password) {
   const enc = new TextEncoder();
   const idBytes = enc.encode(clientId);
 

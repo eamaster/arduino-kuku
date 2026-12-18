@@ -37,6 +37,8 @@ struct KukuCommand {
     char    wifiPass[65];        // wifi: target passphrase (max 64 chars, "" for open)
     bool    wifiReset;           // wifi: reset=true reverts to compile-time AP
     char    id[32];              // "id" field (request ID)
+    uint16_t sampleId;
+    bool cautious;
     Emotion emotion;             // parsed emotion
     uint32_t ttlSeconds;         // "ttl" field, 0 = none
     bool    valid;               // true if successfully parsed and validated
@@ -305,6 +307,11 @@ public:
         }
 
         // ── Optional: ttl ─────────────────────────────────────────────
+        int32_t sample = 0;
+        if (findIntVal(buf, "sample", sample) && sample > 0 && sample <= 65535) {
+            cmd.sampleId = (uint16_t)sample;
+            findBoolVal(buf, "cautious", cmd.cautious);
+        }
         int32_t ttl = 0;
         if (findIntVal(buf, "ttl", ttl) && ttl > 0) {
             cmd.ttlSeconds = (uint32_t)ttl;
