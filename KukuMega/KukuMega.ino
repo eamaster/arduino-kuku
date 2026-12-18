@@ -426,14 +426,19 @@ static void saveSettings() {          // byte-compare writes: no-op if unchanged
 }
 
 // Publish {"v":1,"id":"<DEVICE_ID>","tempC":31.7,...} (retained) on telemetry topic.
+static uint16_t sampleId = 0;
+static uint32_t sampledAt = 0;
 static void publishTelemetry() {
+    if (++sampleId == 0) ++sampleId;
+    sampledAt = millis();
     char t[10];
     temp.format(t, sizeof(t));
-    char buf[280];
+    char buf[316];
     int n = snprintf_P(buf, sizeof(buf),
                PSTR("{\"v\":1,\"id\":\"%s\",\"tempC\":%s,\"lightPct\":%u,\"light\":%u,\"lightRaw\":%u,\"ssid\":\"%s\",\"rssi\":%d"),
                DEVICE_ID, t, temp.lightPct(), temp.lightPct(), temp.lightRaw(), net.currentSsid(), (int)net.rssi());
 #if ROBOT_ENABLED
+    if (n < 0 || (size_t)n >= sizeof(buf)) return;
     n += snprintf_P(buf + n, sizeof(buf) - n,
                PSTR(",\"cm\":%u,\"dist\":%u,\"l\":%u,\"c\":%u,\"r\":%u,\"mode\":\"%s\",\"st\":\"%c\",\"ir\":%u,\"cliff\":%u,\"hole\":%u,\"pwm\":%u"),
                (unsigned)nav.distCm(), (unsigned)nav.distCm(),
@@ -444,7 +449,10 @@ static void publishTelemetry() {
                nav.isHoleOrSpaceAtBottom() ? 1 : 0,
                (unsigned)nav.motors().speed());
 #endif
-    snprintf_P(buf + n, sizeof(buf) - n, PSTR("}"));
+    if (n < 0 || (size_t)n >= sizeof(buf)) return;
+    int tail = snprintf_P(buf + n, sizeof(buf) - n, PSTR(",\"sample\":%u,\"emotion\":\"%S\"}"),
+                          sampleId, emotionToStringP(state.displayEmotion()));
+    if (tail < 0 || (size_t)tail >= sizeof(buf) - n) return;
     net.publishTelemetry(buf);
     lastTelemetryMs = millis();
 }
@@ -807,6 +815,20 @@ void onMqttMessage(char* topic, uint8_t* payload, unsigned int length) {
         return;
     }
 #endif
+
+    // The model may only widen the local scan threshold for a fresh sample.
+    if (cmd.sampleId || !strncmp(cmd.id, "ai-", 3)) {
+#if ROBOT_ENABLED
+        static uint16_t consumed = 0;
+        if (!cmd.sampleId || cmd.sampleId != sampleId || consumed == sampleId ||
+            millis() - sampledAt >= TELEMETRY_INTERVAL_MS || !cmd.ttlSeconds ||
+            cmd.ttlSeconds > 5 || !nav.acceptAdvice(cmd.cautious)) return;
+        consumed = sampleId;
+        if (state.hasActiveTtl()) return; // don't replace local warnings
+#else
+        return;
+#endif
+    }
 
     // Apply the new emotion (StateManager handles TTL and display state).
     bool changed = state.applyEmotion(cmd.emotion, cmd.ttlSeconds);

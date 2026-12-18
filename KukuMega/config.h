@@ -244,3 +244,7 @@
 #define SOFT_WDT_ENABLED    1
 #define SOFT_WDT_TICKS      4         // x 8 s without kukuFeed() -> restart (24-32 s)
 #define SCAN_FRAME_TICKS    2         // waterfall frame every N x SCAN_LCD_MS (event "scan":"frame")
+
+#define NAV_CAUTION_MS       15000UL
+#define NAV_CLEAR_RUN_MS      3000UL
+#define NAV_MAX_RECOVERIES    3

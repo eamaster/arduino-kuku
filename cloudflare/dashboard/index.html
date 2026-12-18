@@ -817,6 +817,7 @@
 
     // --- MQTT Client Setup ---
     function connectMqtt() {
+      resetStatus();
       if (client) {
         try { client.end(); } catch {}
       }
@@ -835,14 +836,18 @@
       const clientId = 'cf-dash-' + Date.now().toString(36);
       client = mqtt.connect(config.brokerUrl, {
         username, password, clientId,
-        clean: true,
+        clean: true, resubscribe: false, queueQoSZero: false,
         reconnectPeriod: 3000
       });
 
+      const session = client;
+      client.on('error', () => {
+        if (session === client) text.textContent = 'MQTT error — check settings';
+      });
       client.on('connect', () => {
-        badge.className = 'badge connected';
-        text.textContent = 'MQTT Online';
-        console.log('[MQTT] Connected to ' + config.brokerUrl);
+        if (session !== client) return;
+
+        text.textContent = 'Subscribing…';
 
         const subTopics = [
           `kuku/${config.deviceId}/telemetry`,
@@ -851,27 +856,43 @@
           `kuku/${config.deviceId}/health`
         ];
 
-        subTopics.forEach(top => {
-          client.subscribe(top, { qos: 0 });
+        client.subscribe(subTopics, { qos: 0 }, (err, granted) => {
+          if (session !== client) return;
+          const ok = !err && granted?.length === subTopics.length && granted.every(g => g.qos === 0);
+          badge.className = ok ? 'badge connected' : 'badge disconnected';
+          text.textContent = ok ? 'Broker subscribed' : 'Subscription denied';
+          statusReady = ok;
         });
       });
 
       client.on('close', () => {
+        if (session !== client) return;
+        resetStatus();
         badge.className = 'badge disconnected';
         text.textContent = 'MQTT Disconnected';
       });
 
-      client.on('message', (topic, message) => {
+      client.on('message', (topic, message, packet) => {
+        if (session !== client || (packet.retain && topic.endsWith('/event'))) return;
         try {
           const json = JSON.parse(message.toString());
           handleIncomingMqtt(topic, json);
         } catch (e) {
-          console.warn('[MQTT] Non-JSON payload on ' + topic, message.toString());
+          console.warn('[MQTT] Invalid message or handler failure', e.name);
         }
       });
     }
 
     function handleIncomingMqtt(topic, j) {
+      const statusReply = j.cmd === 'robot' && (j.action === 'status' || j.status === true);
+      if (statusReply) {
+        if (!pendingStatus || j.id !== pendingStatus || topic !== `kuku/${config.deviceId}/event`) return;
+        finishStatus();
+        if (j.ok !== true) {
+          document.getElementById('lcdBubble').textContent = 'Robot rejected status request';
+          return;
+        }
+      }
       document.getElementById('lastUpdated').textContent = new Date().toLocaleTimeString();
 
       // 1. Status / Mode
@@ -885,7 +906,7 @@
         if (badge) badge.className = 'badge';
         if (document.getElementById('currentModeText').textContent === 'OFFLINE') {
           document.getElementById('currentModeText').textContent = 'ONLINE';
-          sendCommand({ v: 1, cmd: 'robot', action: 'status' });
+          if (statusReady) queryStatus();
         }
       }
 
@@ -919,8 +940,8 @@
         distCenter = obstacleCm;
         document.getElementById('metricDist').textContent = obstacleCm;
         document.getElementById('readoutCenter').textContent = obstacleCm + ' cm';
-        if (j.l != null && distLeft === 0) { distLeft = j.l; document.getElementById('readoutLeft').textContent = j.l + ' cm'; }
-        if (j.r != null && distRight === 0) { distRight = j.r; document.getElementById('readoutRight').textContent = j.r + ' cm'; }
+        if (j.l != null && (statusReply || distLeft === 0)) { distLeft = j.l; document.getElementById('readoutLeft').textContent = j.l + ' cm'; }
+        if (j.r != null && (statusReply || distRight === 0)) { distRight = j.r; document.getElementById('readoutRight').textContent = j.r + ' cm'; }
         if (!isScanning) drawRadar();
       }
 
@@ -934,29 +955,10 @@
           drawRadar();
           document.getElementById('lcdBubble').textContent = 'SERVO CENTERED|Front 90 deg ready';
         }
-        if (j.action === 'status' || j.status === true) {
-          const bStatus = document.getElementById('btnQueryStatus');
-          if (bStatus) bStatus.textContent = 'Query Status';
-          const modeUpper = (j.mode || 'ONLINE').toUpperCase();
-          document.getElementById('lcdBubble').textContent = `STATUS: ${modeUpper}|Speed: ${j.spd || 255}|ST: ${j.st || 'I'}`;
-          if (j.cm != null) {
-            distCenter = j.cm;
-            document.getElementById('metricDist').textContent = j.cm;
-            document.getElementById('readoutCenter').textContent = j.cm + ' cm';
-          }
-          if (j.l != null) {
-            distLeft = j.l;
-            document.getElementById('readoutLeft').textContent = j.l + ' cm';
-          }
-          if (j.r != null) {
-            distRight = j.r;
-            document.getElementById('readoutRight').textContent = j.r + ' cm';
-          }
-          if (j.spd != null) {
-            document.getElementById('speedVal').textContent = j.spd;
-            document.getElementById('speedSlider').value = j.spd;
-          }
-          if (!isScanning) drawRadar();
+        if (statusReply) {
+          const mode = (j.mode || '?').toUpperCase();
+          document.getElementById('lcdBubble').textContent =
+            `STATUS: ${mode} | Speed: ${j.spd ?? '?'} | ST: ${j.st ?? '?'}`;
         }
       }
 
@@ -1021,8 +1023,13 @@
       }
 
       // 10. Face & Speech
-      if (j.emotion && EMOTION_FACES[j.emotion]) {
-        document.getElementById('lcdFace').textContent = EMOTION_FACES[j.emotion];
+      if (Object.hasOwn(EMOTION_FACES, j.emotion)) {
+        const face = document.getElementById('lcdFace');
+        face.textContent = EMOTION_FACES[j.emotion];
+        face.title = j.emotion;
+        if (j.ok && String(j.id).startsWith('ai-')) {
+          document.getElementById('lcdBubble').textContent = 'Cloudflare AI · ' + j.emotion;
+        }
       }
       if (j.text) {
         document.getElementById('lcdBubble').textContent = j.text.replace(/\|/g, '\n');
@@ -1146,16 +1153,30 @@
       }, 2000);
     }
 
+    let statusReady = false, pendingStatus, statusTimer;
+    function finishStatus(reason) {
+      clearTimeout(statusTimer);
+      pendingStatus = null;
+      const button = document.getElementById('btnQueryStatus');
+      button.disabled = false;
+      button.textContent = 'Query Status';
+      if (reason) document.getElementById('lcdBubble').textContent = reason;
+    }
+
+    function resetStatus() {
+      statusReady = false;
+      if (pendingStatus) finishStatus('Disconnected before robot replied');
+    }
+
     function queryStatus() {
-      const bStatus = document.getElementById('btnQueryStatus');
-      if (bStatus) bStatus.textContent = '⏳ Querying...';
-      document.getElementById('lcdBubble').textContent = 'QUERY STATUS|Requesting telemetry|From Mega MCU...';
-      sendAction('status');
-      setTimeout(() => {
-        if (bStatus && bStatus.textContent === '⏳ Querying...') {
-          bStatus.textContent = 'Query Status';
-        }
-      }, 2500);
+      if (pendingStatus) return;
+      if (!client?.connected || !statusReady) return finishStatus('Connect and subscribe to MQTT first');
+      const button = document.getElementById('btnQueryStatus');
+      button.disabled = true;
+      button.textContent = 'Querying…';
+      pendingStatus = crypto.randomUUID().slice(0, 18);
+      statusTimer = setTimeout(() => finishStatus('No robot reply. Check power, device ID and topic permissions.'), 8000);
+      sendCommand({ v: 1, id: pendingStatus, cmd: 'robot', action: 'status' });
     }
 
     function setMode(mode) {
