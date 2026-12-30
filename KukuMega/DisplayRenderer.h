@@ -10,6 +10,8 @@
 #include <Adafruit_PCD8544.h>
 #include "config.h"
 
+void kukuServoIdle();
+
 // ── Emotion enum ──────────────────────────────────────────────────────
 enum class Emotion : uint8_t {
     NEUTRAL   = 0,
@@ -92,12 +94,14 @@ public:
         uint32_t t0 = micros();
         lcd.clearDisplay();
         if (sayActive_) drawSpeech(); else drawFace(e);
+        kukuServoIdle();
         drawTempText();
         drawLightText();
         drawHealthFlag();
         drawRobot();
         drawDot();
         drawProx();
+        kukuServoIdle();
         show();
         lastDrawUs_ = micros() - t0;
     }
@@ -298,7 +302,10 @@ public:
         fastByte(0x20); fastByte(0x0C);                  // basic, normal display
         fastByte(0x40); fastByte(0x80);   // Y=0, X=0
         PORTC |= _BV(5);                  // DC high: data
-        for (uint16_t i = 0; i < 504; i++) fastByte(pcd8544_buffer[i]);
+        for (uint16_t i = 0; i < 504; i++) {
+            if ((i & 63) == 0) kukuServoIdle();
+            fastByte(pcd8544_buffer[i]);
+        }
         PORTC |= _BV(6);                  // CE high
         return;
 #elif LCD_RST == 22 && LCD_CE == 23 && LCD_DC == 24 && LCD_DIN == 25 && LCD_CLK == 26
@@ -311,7 +318,10 @@ public:
         fastByte(0x20); fastByte(0x0C);
         fastByte(0x40); fastByte(0x80);
         PORTA |= _BV(2);
-        for (uint16_t i = 0; i < 504; i++) fastByte(pcd8544_buffer[i]);
+        for (uint16_t i = 0; i < 504; i++) {
+            if ((i & 63) == 0) kukuServoIdle();
+            fastByte(pcd8544_buffer[i]);
+        }
         PORTA |= _BV(1);
         return;
 #endif

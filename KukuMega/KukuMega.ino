@@ -671,6 +671,9 @@ void onMqttMessage(char* topic, uint8_t* payload, unsigned int length) {
         if (cmd.robotSpeed >= 0) nav.setSpeed((uint8_t)cmd.robotSpeed);
         if (isStatusQuery || isStatusAction) {
             nav.idlePing();
+#if LIGHT_ENABLED
+            temp.sampleLight();
+#endif
             temp.sample();
         }
         bool actOk = true;
@@ -700,14 +703,14 @@ void onMqttMessage(char* topic, uint8_t* payload, unsigned int length) {
                        nav.modeStr(), nav.stateChar(), (unsigned)nav.distCm(),
                        (unsigned)nav.leftCm(), (unsigned)nav.centerCm(), (unsigned)nav.rightCm(),
                        (unsigned)nav.motors().speed(),
-                       isStatusQuery ? PSTR(",\"status\":true") : PSTR(""),
+                       (isStatusQuery || isStatusAction) ? PSTR(",\"status\":true") : PSTR(""),
                        cmd.robotAction[0] ? cmd.robotAction : "");
         }
         net.publishEvent(ackBuf);
         if (hasScan) {
             lastTelemetryMs = millis();
-        } else if (modeChanged) {
-            lastTelemetryMs = millis() - (TELEMETRY_INTERVAL_MS - 250UL);
+        } else if (modeChanged || isStatusQuery || isStatusAction) {
+            lastTelemetryMs = millis() - (TELEMETRY_INTERVAL_MS - 150UL);
         }
 #if DEBUG_ENABLED
         Serial.print(F("[ROBOT] mode=")); Serial.print(nav.modeStr());

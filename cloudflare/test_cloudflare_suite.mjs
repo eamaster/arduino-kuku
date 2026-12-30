@@ -88,7 +88,7 @@ async function runTests() {
   // TEST SUITE 2: Command Parser & Schema Validation
   // -------------------------------------------------------------------
   console.log("\n▶ [2/5] Testing Command Parser (commands.js)...");
-  const { resolveCommand, normalizeInput, HELP_TEXT } = await import("./worker/src/commands.js");
+  const { resolveCommand, sanitizeLcdText } = await import("./worker/src/commands.js");
 
   const testCases = [
     { input: "robot on", expectedCmd: "robot", expectedMode: "auto", on: true },
@@ -110,7 +110,7 @@ async function runTests() {
     { input: "center", expectedCmd: "robot", action: "center" },
     { input: "front", expectedCmd: "robot", action: "center" },
     { input: "speed 240", expectedCmd: "robot", speed: 240 },
-    { input: "status", expectedCmd: "robot" },
+    { input: "status", expectedCmd: "robot", action: "status" },
     { input: "wifiscan", expectedCmd: "wifiscan" },
     { input: "wifi \"MyHomeWiFi\" \"Secret123\"", expectedCmd: "wifi", ssid: "MyHomeWiFi", pass: "Secret123" },
     { input: "wifi reset", expectedCmd: "wifi", reset: true },
@@ -149,11 +149,22 @@ async function runTests() {
     }
   }
 
+  // 2b. LCD Text Sanitizer
+  try {
+    const cleaned = sanitizeLcdText("Hello\nKuku 🚀   123");
+    assert.strictEqual(cleaned, "Hello|Kuku 123", `Unexpected sanitized LCD text: "${cleaned}"`);
+    const capped = sanitizeLcdText("A".repeat(80));
+    assert.ok(capped.length <= 48, "sanitizeLcdText must cap to 48 ASCII chars");
+    report("sanitizeLcdText ASCII/line-break/48-char cap", true);
+  } catch (e) {
+    report("sanitizeLcdText", false, e);
+  }
+
   // -------------------------------------------------------------------
   // TEST SUITE 3: MQTT over WebSocket (mqtt.js)
   // -------------------------------------------------------------------
-  console.log("\n▶ [3/5] Testing MQTT 3.1.1 WebSocket Publisher (mqtt.js)...");
-  const { publishMqttWss } = await import("./worker/src/mqtt.js");
+  console.log("\n▶ [3/5] Testing MQTT 3.1.1 WebSocket Publisher & Snapshot (mqtt.js)...");
+  const { publishMqttWss, publishMqttBatchWss, queryMqttSnapshot } = await import("./worker/src/mqtt.js");
   try {
     const testPayload = { v: 1, cmd: "robot", test: "cf_suite", t: Date.now() };
     const res = await publishMqttWss(MQTT_WSS_URL, COMMAND_TOPIC, testPayload, { timeoutMs: 7000 });
@@ -162,6 +173,14 @@ async function runTests() {
     report(`MQTT WebSocket Publish to ${MQTT_WSS_URL}`, true);
   } catch (e) {
     report(`MQTT WebSocket Publish to ${MQTT_WSS_URL}`, false, e);
+  }
+  try {
+    const snap = await queryMqttSnapshot(MQTT_WSS_URL, "kuku", DEVICE_ID, { waitMs: 900 });
+    assert.strictEqual(snap.ok, true, "queryMqttSnapshot did not return ok=true");
+    assert.strictEqual(typeof publishMqttBatchWss, "function", "publishMqttBatchWss must be exported");
+    report("MQTT WebSocket queryMqttSnapshot", true);
+  } catch (e) {
+    report("MQTT WebSocket queryMqttSnapshot", false, e);
   }
 
   // -------------------------------------------------------------------
@@ -176,7 +195,18 @@ async function runTests() {
     MQTT_WSS_URL,
     TOPIC_PREFIX: "kuku",
     TELEGRAM_BOT_TOKEN,
-    CLOUDFLARE_ACCOUNT_ID: "767ce92674d0bd477eef696c995faf16"
+    CLOUDFLARE_ACCOUNT_ID: "767ce92674d0bd477eef696c995faf16",
+    AI_MODEL: "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
+    AI: {
+      run: async () => ({
+        response: JSON.stringify({
+          reply: "Kuku status nominal, centered servo and sent message to LCD.",
+          command: "center",
+          emotion: "happy",
+          lcdText: "AI ONLINE|SERVO 90 DEG|ALL SYSTEMS OK"
+        })
+      })
+    }
   };
 
   const mockCtx = {
@@ -192,6 +222,7 @@ async function runTests() {
     assert.strictEqual(json.status, "online");
     assert.strictEqual(json.deviceId, DEVICE_ID);
     assert.strictEqual(json.accountId, "767ce92674d0bd477eef696c995faf16");
+    assert.strictEqual(json.aiConfigured, true, "Health must report aiConfigured=true when AI binding present");
     report("Worker GET /api/health", true);
   } catch (e) {
     report("Worker GET /api/health", false, e);
@@ -257,6 +288,61 @@ async function runTests() {
     report("Worker Webhook Telegram 'fwd 1200'", false, e);
   }
 
+  // 4e. Direct LCD Endpoint: POST /api/lcd
+  try {
+    const req = new Request("https://kuku-controller.workers.dev/api/lcd", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ text: "HELLO|KUKU LCD", secs: 6, emotion: "happy" })
+    });
+    const res = await worker.fetch(req, mockEnv, mockCtx);
+    assert.strictEqual(res.status, 200, "POST /api/lcd must return 200");
+    const json = await res.json();
+    assert.strictEqual(json.ok, true);
+    assert.strictEqual(json.lcdText, "HELLO|KUKU LCD");
+    assert.strictEqual(json.emotion, "happy");
+    report("Worker POST /api/lcd", true);
+  } catch (e) {
+    report("Worker POST /api/lcd", false, e);
+  }
+
+  // 4f. Cloudflare Workers AI Endpoint: POST /api/ai (mocked AI binding, no physical dispatch in unit test)
+  try {
+    const req = new Request("https://kuku-controller.workers.dev/api/ai", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        prompt: "center servo and say AI online on lcd",
+        telemetry: { mode: "manual", cm: 65, tempC: 29.4, lightPct: 40 },
+        sendToLcd: true,
+        fetchLive: false,
+        dispatch: false
+      })
+    });
+    const res = await worker.fetch(req, mockEnv, mockCtx);
+    assert.strictEqual(res.status, 200, "POST /api/ai must return 200");
+    const json = await res.json();
+    assert.strictEqual(json.ok, true);
+    assert.ok(json.executedPayloads.some((p) => p.cmd === "robot" && p.action === "center"), "AI must emit center command");
+    assert.ok(json.executedPayloads.some((p) => p.emotion === "happy"), "AI must emit happy emotion");
+    assert.ok(json.executedPayloads.some((p) => p.cmd === "say" && p.text === "AI ONLINE|SERVO 90 DEG|ALL SYSTEMS OK"), "AI must emit LCD say payload");
+    report("Worker POST /api/ai (command + emotion + LCD)", true);
+  } catch (e) {
+    report("Worker POST /api/ai", false, e);
+  }
+
+  // 4g. Live Logs Endpoint: GET /api/logs
+  try {
+    const req = new Request("https://kuku-controller.workers.dev/api/logs?waitMs=600", { method: "GET" });
+    const res = await worker.fetch(req, mockEnv, mockCtx);
+    assert.strictEqual(res.status, 200, "GET /api/logs must return 200");
+    const json = await res.json();
+    assert.strictEqual(json.ok, true);
+    report("Worker GET /api/logs", true);
+  } catch (e) {
+    report("Worker GET /api/logs", false, e);
+  }
+
   // -------------------------------------------------------------------
   // TEST SUITE 5: Dashboard HTML & DOM Integrity
   // -------------------------------------------------------------------
@@ -306,15 +392,26 @@ async function runTests() {
       "btnHandFlipCam",
       "btnHandArm",
       "schemePostureBtn",
-      "schemePositionBtn"
+      "schemePositionBtn",
+      "lcdSayInput",
+      "btnSendLcd",
+      "aiChatFeed",
+      "aiPromptInput",
+      "btnAiSend",
+      "aiSyncLcdCheck",
+      "liveLogStream",
+      "btnClearLogs"
     ];
 
     for (const id of requiredIds) {
       assert.ok(html.includes(`id="${id}"`), `Missing required element ID="${id}" in dashboard`);
     }
 
-    // Verify MQTT.js script & MediaPipe HandLandmarker integration
-    assert.ok(html.includes("mqtt.min.js"), "Dashboard must include MQTT.js library");
+    // Verify external mqtt.min.js (util-deprecate) is removed & native WebSocket MQTT client is present
+    assert.ok(!html.includes("mqtt.min.js"), "Dashboard must NOT load external mqtt.min.js (avoids util-deprecate localStorage policy error)");
+    assert.ok(!html.includes("util-deprecate"), "Dashboard must not contain util-deprecate");
+    assert.ok(html.includes("KukuWsMqttClient"), "Dashboard must use native WebSocket MQTT 3.1.1 client");
+    assert.ok(!html.includes("getElementById('modeBadge')"), "Buggy modeBadge reference must be fixed to robotModeBadge");
     assert.ok(html.includes("@mediapipe/tasks-vision"), "Dashboard must include MediaPipe HandLandmarker");
 
     // Verify Radar drawing logic

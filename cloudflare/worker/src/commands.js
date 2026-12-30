@@ -4,6 +4,51 @@
 // Consistent with vps/kuku-direct-control & KukuMega CommandParser.
 // =====================================================================
 
+export const LCD_MAX_CHARS = 48;
+export const LCD_LINES = 3;
+export const LCD_COLS = 14;
+export const VALID_EMOTIONS = [
+  "happy",
+  "sad",
+  "thinking",
+  "angry",
+  "surprised",
+  "sleeping",
+  "neutral"
+];
+
+/**
+ * Sanitizes text for Kuku's physical Nokia 5110 LCD (3 lines x 14 cols, max 48 ASCII chars).
+ * Matches DisplayRenderer::say() in KukuMega/DisplayRenderer.h.
+ *
+ * @param {string} raw
+ * @param {number} [maxLen=48]
+ * @returns {string}
+ */
+export function sanitizeLcdText(raw, maxLen = LCD_MAX_CHARS) {
+  if (!raw) return "";
+  let s = String(raw)
+    .replace(/\\n/g, "|")
+    .replace(/\r?\n/g, "|")
+    // Keep printable ASCII 0x20..0x7E only
+    .replace(/[^\x20-\x7e]/g, " ")
+    // Collapse repeated spaces around pipes and duplicate pipes
+    .replace(/[ \t]*\|[ \t]*/g, "|")
+    .replace(/\|{2,}/g, "|")
+    .replace(/ {2,}/g, " ")
+    .replace(/^\|+|\|+$/g, "")
+    .trim();
+  if (s.length > maxLen) {
+    // Prefer cutting cleanly at word/pipe boundary
+    const cut = s.slice(0, maxLen);
+    const lastSep = Math.max(cut.lastIndexOf(" "), cut.lastIndexOf("|"));
+    s = (lastSep > Math.floor(maxLen * 0.6) ? cut.slice(0, lastSep) : cut)
+      .replace(/[|\s]+$/g, "")
+      .trim();
+  }
+  return s;
+}
+
 export const HELP_TEXT =
   "🤖 *Kuku Robot Cloud Controller*\n" +
   "Hosted on Cloudflare Edge Serverless\n\n" +
@@ -202,7 +247,7 @@ export function resolveCommand(text) {
     s === "info"
   ) {
     return {
-      payload: { v: 1, cmd: "robot" },
+      payload: { v: 1, cmd: "robot", action: "status" },
       replyText: "📊 Querying robot telemetry & navigation state..."
     };
   }
@@ -244,16 +289,17 @@ export function resolveCommand(text) {
 
   // 15. Say (Speech Bubble)
   if (s.startsWith("say ")) {
-    const bubble = text.slice(4).trim();
+    const rawTrimmed = String(text).replace(/@\w+/g, "").trim().replace(/^\//, "").trim();
+    const bubble = sanitizeLcdText(rawTrimmed.slice(4).trim(), LCD_MAX_CHARS);
+    if (!bubble) return { payload: null, replyText: "" };
     return {
-      payload: { v: 1, cmd: "say", text: bubble.slice(0, 48), secs: 3 },
+      payload: { v: 1, cmd: "say", text: bubble, secs: 8 },
       replyText: `💬 Showing speech bubble: "${bubble}"`
     };
   }
 
   // 16. Emotions
-  const emotions = ["happy", "sad", "thinking", "angry", "surprised", "sleeping", "neutral"];
-  if (emotions.includes(s)) {
+  if (VALID_EMOTIONS.includes(s)) {
     return {
       payload: { v: 1, emotion: s, ttl: 5 },
       replyText: `😊 Setting face emotion to: *${s}*`

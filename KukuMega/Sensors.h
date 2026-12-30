@@ -11,6 +11,8 @@
 #include <Arduino.h>
 #include "config.h"
 
+void kukuServoIdle();
+
 class TempSensor {
 public:
     TempSensor() : tempC_(NAN), valid_(false), lastTempMs_(0),
@@ -43,7 +45,7 @@ public:
         lastTempMs_ = millis();
         // INTERNAL1V1 needs ~5 ms to settle after DEFAULT (measured with
         // LDR_Diag). If forced early (cmd temp), keep discarding until 10 ms.
-        while (millis() - refSwitchMs_ < 10) analogRead(LM35_PIN);
+        while (millis() - refSwitchMs_ < 10) { kukuServoIdle(); analogRead(LM35_PIN); }
         discard(LM35_PIN, 4);
         uint32_t sum = 0;
         for (uint8_t i = 0; i < 16; i++) sum += analogRead(LM35_PIN);

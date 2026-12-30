@@ -5,8 +5,6 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
   <title>Kuku Robot — Cloudflare Live Monitor & Controller</title>
   <link rel="icon" href="data:,">
-  <!-- MQTT.js over WebSocket -->
-  <script src="https://unpkg.com/mqtt/dist/mqtt.min.js"></script>
   <style>
     :root {
       --bg: #0b1118;
@@ -499,6 +497,187 @@
       padding: 8px 10px;
     }
 
+    /* Direct LCD Messenger */
+    .lcd-say-box {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      border-top: 1px solid var(--panel-border);
+      padding-top: 10px;
+    }
+    .lcd-say-row {
+      display: flex;
+      gap: 8px;
+      align-items: center;
+    }
+    .lcd-say-select {
+      background: #0f1722;
+      border: 1px solid var(--panel-border);
+      color: #fff;
+      padding: 8px 10px;
+      border-radius: 6px;
+      font-size: 0.85rem;
+    }
+    .btn-primary {
+      background: var(--teal);
+      border: 1px solid var(--teal-light);
+      color: #fff;
+      padding: 8px 14px;
+      border-radius: 6px;
+      cursor: pointer;
+      font-weight: 600;
+      font-size: 0.85rem;
+      transition: all 0.15s;
+      white-space: nowrap;
+    }
+    .btn-primary:hover { background: #009999; }
+    .btn-primary:disabled { opacity: 0.6; cursor: not-allowed; }
+
+    /* Card 7: Cloudflare Workers AI + Live Logs */
+    .card-wide {
+      grid-column: 1 / -1;
+    }
+    .ai-log-grid {
+      display: grid;
+      grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.85fr);
+      gap: 18px;
+    }
+    @media (max-width: 920px) {
+      .ai-log-grid { grid-template-columns: 1fr; }
+    }
+    .ai-panel, .log-panel {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      min-width: 0;
+    }
+    .ai-chips {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+    .chip-btn {
+      background: rgba(0, 180, 216, 0.12);
+      border: 1px solid rgba(0, 210, 211, 0.35);
+      color: var(--teal-light);
+      border-radius: 999px;
+      padding: 4px 11px;
+      font-size: 0.78rem;
+      cursor: pointer;
+      transition: all 0.15s;
+    }
+    .chip-btn:hover { background: rgba(0, 180, 216, 0.25); }
+    .ai-chat-feed {
+      height: 250px;
+      overflow-y: auto;
+      background: #0d151f;
+      border: 1px solid var(--panel-border);
+      border-radius: 8px;
+      padding: 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .ai-msg {
+      padding: 8px 11px;
+      border-radius: 8px;
+      font-size: 0.86rem;
+      line-height: 1.4;
+      max-width: 92%;
+      word-break: break-word;
+    }
+    .ai-msg.user {
+      align-self: flex-end;
+      background: rgba(0, 128, 128, 0.35);
+      border: 1px solid rgba(0, 210, 211, 0.4);
+    }
+    .ai-msg.assistant {
+      align-self: flex-start;
+      background: rgba(255, 255, 255, 0.05);
+      border: 1px solid var(--panel-border);
+    }
+    .ai-msg-meta {
+      margin-top: 5px;
+      font-family: monospace;
+      font-size: 0.74rem;
+      color: var(--text-muted);
+    }
+    .ai-sync-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      font-size: 0.8rem;
+      color: var(--text-muted);
+    }
+    .ai-sync-row label {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      cursor: pointer;
+      color: var(--text);
+    }
+    .log-toolbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+    .log-filters {
+      display: flex;
+      gap: 4px;
+      flex-wrap: wrap;
+    }
+    .log-filter-btn {
+      background: #1a2736;
+      border: 1px solid var(--panel-border);
+      color: var(--text-muted);
+      border-radius: 5px;
+      padding: 3px 9px;
+      font-size: 0.74rem;
+      cursor: pointer;
+      font-weight: 600;
+    }
+    .log-filter-btn.active {
+      background: var(--teal);
+      border-color: var(--teal-light);
+      color: #fff;
+    }
+    .log-stream {
+      height: 290px;
+      overflow-y: auto;
+      background: #090f16;
+      border: 1px solid var(--panel-border);
+      border-radius: 8px;
+      padding: 8px 10px;
+      font-family: "Courier New", Courier, monospace;
+      font-size: 0.76rem;
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+    }
+    .log-row {
+      display: flex;
+      gap: 7px;
+      align-items: flex-start;
+      border-bottom: 1px solid rgba(255,255,255,0.04);
+      padding-bottom: 4px;
+      word-break: break-word;
+    }
+    .log-ts { color: var(--text-muted); flex-shrink: 0; }
+    .log-tag {
+      flex-shrink: 0;
+      padding: 1px 5px;
+      border-radius: 3px;
+      font-size: 0.68rem;
+      font-weight: 700;
+    }
+    .log-tag-tx { background: rgba(0, 180, 216, 0.2); color: #38bdf8; }
+    .log-tag-rx { background: rgba(16, 185, 129, 0.2); color: var(--success); }
+    .log-tag-ai { background: rgba(168, 85, 247, 0.25); color: #d8b4fe; }
+    .log-tag-err { background: rgba(239, 68, 68, 0.22); color: var(--danger); }
+
     footer {
       border-top: 1px solid var(--panel-border);
       padding: 12px 20px;
@@ -581,6 +760,20 @@
         <button onclick="sendEmotion('thinking')">Thinking</button>
         <button onclick="sendEmotion('surprised')">Surprised</button>
         <button onclick="sendEmotion('sad')">Sad</button>
+      </div>
+
+      <div class="lcd-say-box">
+        <input type="text" class="wifi-input" id="lcdSayInput" maxlength="48" placeholder="Message both LCDs (ASCII max 48, | = new line)" oninput="updateLcdCharCount()">
+        <div class="lcd-say-row">
+          <select id="lcdSaySecs" class="lcd-say-select" title="Display duration">
+            <option value="5">5s</option>
+            <option value="10" selected>10s</option>
+            <option value="20">20s</option>
+            <option value="30">30s</option>
+          </select>
+          <span id="lcdCharCount" class="ap-meta" style="margin-right:auto;">0/48</span>
+          <button id="btnSendLcd" class="btn-primary" onclick="sendLcdMessage()">Send to Both LCDs</button>
+        </div>
       </div>
     </div>
 
@@ -742,6 +935,61 @@
       </div>
     </div>
 
+    <!-- 7. Cloudflare Workers AI Assistant & Live Robot Logs -->
+    <div class="card card-wide">
+      <div class="card-title">
+        <span>🤖 Cloudflare Workers AI Console & Live Logs</span>
+        <span id="aiModelBadge" class="ap-meta">Checking Workers AI...</span>
+      </div>
+
+      <div class="ai-log-grid">
+        <div class="ai-panel">
+          <div class="ai-chips">
+            <button type="button" class="chip-btn" onclick="sendAiPrompt('Query live status and explain sensors on LCD')">Query & Explain Status</button>
+            <button type="button" class="chip-btn" onclick="sendAiPrompt('Summarize recent logs and robot health')">Summarize Logs</button>
+            <button type="button" class="chip-btn" onclick="sendAiPrompt('Display HELLO FROM CLOUD AI on the LCD with a happy face')">Greet on LCD</button>
+            <button type="button" class="chip-btn" onclick="sendAiPrompt('Run a radar scan')">Radar Scan</button>
+            <button type="button" class="chip-btn" onclick="sendAiPrompt('Center the servo forward')">Center Servo</button>
+          </div>
+
+          <div class="ai-chat-feed" id="aiChatFeed">
+            <div class="ai-msg assistant">
+              Cloudflare Workers AI ready. Ask for natural-language robot commands, live status/log summaries, or send messages to both Dashboard and physical Nokia 5110 LCD.
+            </div>
+          </div>
+
+          <div class="ai-sync-row">
+            <label>
+              <input type="checkbox" id="aiSyncLcdCheck" checked>
+              Sync AI reply to Dashboard & Physical LCD
+            </label>
+            <span class="ap-meta">Hold: <strong id="aiLcdHoldLabel">10s</strong></span>
+          </div>
+
+          <div class="lcd-say-row">
+            <input type="text" class="wifi-input" id="aiPromptInput" maxlength="500" placeholder="Ask AI: 'move forward', 'explain logs', 'say hello on lcd'...">
+            <button id="btnAiSend" class="btn-primary" onclick="sendAiPrompt()">Ask AI</button>
+          </div>
+        </div>
+
+        <div class="log-panel">
+          <div class="log-toolbar">
+            <div class="log-filters">
+              <button type="button" class="log-filter-btn active" data-filter="ALL" onclick="setLogFilter('ALL')">ALL</button>
+              <button type="button" class="log-filter-btn" data-filter="CMD" onclick="setLogFilter('CMD')">CMD/ACK</button>
+              <button type="button" class="log-filter-btn" data-filter="TEL" onclick="setLogFilter('TEL')">TELEMETRY</button>
+              <button type="button" class="log-filter-btn" data-filter="AI" onclick="setLogFilter('AI')">AI</button>
+            </div>
+            <div style="display:flex; gap:6px;">
+              <button type="button" class="settings-btn" style="padding:3px 9px; font-size:0.75rem;" onclick="fetchWorkerLogs()">Refresh Live</button>
+              <button type="button" class="settings-btn" id="btnClearLogs" style="padding:3px 9px; font-size:0.75rem;" onclick="clearLogs()">Clear</button>
+            </div>
+          </div>
+          <div class="log-stream" id="liveLogStream"></div>
+        </div>
+      </div>
+    </div>
+
   </div>
 
   <!-- Settings Modal -->
@@ -786,11 +1034,34 @@
       }
     });
 
-    // Configuration defaults with localStorage persistence
+    // Safe storage wrapper with in-memory fallback (avoids SecurityError under strict policies)
+    const memStore = new Map();
+    const safeStorage = {
+      get(key, fallback = '') {
+        try {
+          const desc = Object.getOwnPropertyDescriptor(window, 'localStorage');
+          const store = desc && typeof desc.get === 'function' ? desc.get.call(window) : null;
+          const v = store ? store.getItem(key) : null;
+          return v !== null ? v : (memStore.has(key) ? memStore.get(key) : fallback);
+        } catch {
+          return memStore.has(key) ? memStore.get(key) : fallback;
+        }
+      },
+      set(key, val) {
+        memStore.set(key, String(val));
+        try {
+          const desc = Object.getOwnPropertyDescriptor(window, 'localStorage');
+          const store = desc && typeof desc.get === 'function' ? desc.get.call(window) : null;
+          if (store) store.setItem(key, String(val));
+        } catch {}
+      }
+    };
+
+    // Configuration defaults with safeStorage persistence
     const config = {
-      deviceId: localStorage.getItem('kuku_deviceId') || 'kuku-hbi1pql3a2a84p2k',
-      brokerUrl: localStorage.getItem('kuku_brokerUrl') || 'wss://broker.emqx.io:8084/mqtt',
-      workerUrl: localStorage.getItem('kuku_workerUrl') || 'https://kuku-controller.smah0085.workers.dev'
+      deviceId: safeStorage.get('kuku_deviceId', 'kuku-hbi1pql3a2a84p2k'),
+      brokerUrl: safeStorage.get('kuku_brokerUrl', 'wss://broker.emqx.io:8084/mqtt'),
+      workerUrl: safeStorage.get('kuku_workerUrl', 'https://kuku-controller.smah0085.workers.dev')
     };
 
     let client = null;
@@ -800,6 +1071,248 @@
     let scanAnimFrame = null;
     let scanStartTime = 0;
     let sweepDir = 1;
+    let latestTelemetrySnapshot = null;
+    let pendingStatusReqId = null;
+    let statusQueryResolved = false;
+    let statusFallbackTimer = null;
+    let activeLogFilter = 'ALL';
+    const eventLogBuffer = [];
+    const MAX_LOG_ENTRIES = 80;
+    const LCD_MAX_CHARS = 48;
+
+    // Shared Nokia 5110 LCD sanitizer & bubble renderer (matches DisplayRenderer::say)
+    function sanitizeLcdClient(raw, maxLen = LCD_MAX_CHARS) {
+      if (!raw) return '';
+      let s = String(raw)
+        .replace(/\\n/g, '|')
+        .replace(/\r?\n/g, '|')
+        .replace(/[^\x20-\x7e]/g, ' ')
+        .replace(/[ \t]*\|[ \t]*/g, '|')
+        .replace(/\|{2,}/g, '|')
+        .replace(/ {2,}/g, ' ')
+        .replace(/^\|+|\|+$/g, '')
+        .trim();
+      if (s.length > maxLen) {
+        const cut = s.slice(0, maxLen);
+        const sep = Math.max(cut.lastIndexOf(' '), cut.lastIndexOf('|'));
+        s = (sep > Math.floor(maxLen * 0.6) ? cut.slice(0, sep) : cut)
+          .replace(/[|\s]+$/g, '')
+          .trim();
+      }
+      return s;
+    }
+
+    function setLcdBubble(raw) {
+      const el = document.getElementById('lcdBubble');
+      if (!el) return;
+      const clean = sanitizeLcdClient(raw, 64);
+      el.textContent = clean.replace(/\|/g, '\n');
+    }
+
+    // Live Event / Telemetry / AI Log Ring Buffer
+    function pushLog(kind, label, text, data = null) {
+      const entry = {
+        ts: new Date().toLocaleTimeString(),
+        kind, // 'CMD' | 'TEL' | 'AI' | 'ERR'
+        dir: label,
+        text: String(text || '').slice(0, 220),
+        data
+      };
+      eventLogBuffer.push(entry);
+      if (eventLogBuffer.length > MAX_LOG_ENTRIES) eventLogBuffer.shift();
+      renderLogStream();
+    }
+
+    function setLogFilter(filter) {
+      activeLogFilter = filter;
+      document.querySelectorAll('.log-filter-btn').forEach((btn) => {
+        btn.classList.toggle('active', btn.dataset.filter === filter);
+      });
+      renderLogStream();
+    }
+
+    function clearLogs() {
+      eventLogBuffer.length = 0;
+      renderLogStream();
+    }
+
+    function renderLogStream() {
+      const el = document.getElementById('liveLogStream');
+      if (!el) return;
+      const filtered = eventLogBuffer.filter((e) => {
+        if (activeLogFilter === 'ALL') return true;
+        if (activeLogFilter === 'CMD') return e.kind === 'CMD' || e.kind === 'ERR';
+        return e.kind === activeLogFilter;
+      });
+      if (!filtered.length) {
+        el.innerHTML = '<div class="ap-meta" style="padding:10px;">Waiting for live robot events...</div>';
+        return;
+      }
+      el.innerHTML = filtered.slice(-60).map((e) => {
+        const cls = e.kind === 'AI' ? 'log-tag-ai'
+          : (e.kind === 'ERR' ? 'log-tag-err' : (e.dir.startsWith('TX') ? 'log-tag-tx' : 'log-tag-rx'));
+        return `<div class="log-row"><span class="log-ts">${escapeHtml(e.ts)}</span><span class="log-tag ${cls}">${escapeHtml(e.dir)}</span><span>${escapeHtml(e.text)}</span></div>`;
+      }).join('');
+      el.scrollTop = el.scrollHeight;
+    }
+
+    // Zero-dependency native browser WebSocket MQTT 3.1.1 client (no external CDN bundle)
+    class KukuWsMqttClient {
+      constructor(brokerUrl, opts = {}) {
+        this.brokerUrl = brokerUrl;
+        this.clientId = opts.clientId || ('cf-dash-' + Date.now().toString(36));
+        this.reconnectPeriod = opts.reconnectPeriod ?? 3000;
+        this.keepAliveSec = 25;
+        this.connected = false;
+        this.closedByUser = false;
+        this.ws = null;
+        this.rxBuf = new Uint8Array(0);
+        this.pingTimer = null;
+        this.reconnectTimer = null;
+        this.pktId = 1;
+        this.enc = new TextEncoder();
+        this.dec = new TextDecoder();
+        this.handlers = { connect: [], close: [], message: [] };
+        this._open();
+      }
+      on(ev, fn) {
+        if (this.handlers[ev]) this.handlers[ev].push(fn);
+      }
+      _emit(ev, ...args) {
+        (this.handlers[ev] || []).forEach((fn) => { try { fn(...args); } catch {} });
+      }
+      _encodeRemLen(len) {
+        const out = [];
+        do {
+          let d = len % 128;
+          len = Math.floor(len / 128);
+          if (len > 0) d |= 0x80;
+          out.push(d);
+        } while (len > 0);
+        return out;
+      }
+      _decodeRemLen(buf, off) {
+        let mult = 1, val = 0, bytes = 0;
+        while (true) {
+          if (off + bytes >= buf.length) return null;
+          const b = buf[off + bytes++];
+          val += (b & 0x7f) * mult;
+          if ((b & 0x80) === 0) return { value: val, bytes };
+          mult *= 128;
+          if (bytes > 4) return null;
+        }
+      }
+      _concat(a, b) {
+        if (!a.length) return b;
+        const out = new Uint8Array(a.length + b.length);
+        out.set(a, 0);
+        out.set(b, a.length);
+        return out;
+      }
+      _open() {
+        if (this.closedByUser) return;
+        try {
+          const ws = new WebSocket(this.brokerUrl, 'mqtt');
+          ws.binaryType = 'arraybuffer';
+          this.ws = ws;
+          this.rxBuf = new Uint8Array(0);
+          ws.onopen = () => {
+            const idB = this.enc.encode(this.clientId);
+            const vh = [0x00, 0x04, 0x4d, 0x51, 0x54, 0x54, 0x04, 0x02, 0x00, this.keepAliveSec];
+            const pl = [idB.length >> 8, idB.length & 0xff, ...idB];
+            ws.send(new Uint8Array([0x10, ...this._encodeRemLen(vh.length + pl.length), ...vh, ...pl]));
+          };
+          ws.onmessage = (ev) => {
+            const chunk = ev.data instanceof ArrayBuffer ? new Uint8Array(ev.data) : new Uint8Array(0);
+            this.rxBuf = this._concat(this.rxBuf, chunk);
+            let off = 0;
+            while (off + 2 <= this.rxBuf.length) {
+              const fixed = this.rxBuf[off];
+              const rem = this._decodeRemLen(this.rxBuf, off + 1);
+              if (!rem) break;
+              const total = 1 + rem.bytes + rem.value;
+              if (off + total > this.rxBuf.length) break;
+              const type = fixed & 0xf0;
+              const flags = fixed & 0x0f;
+              const body = this.rxBuf.subarray(off + 1 + rem.bytes, off + total);
+              off += total;
+              if (type === 0x20) {
+                const rc = body.length >= 2 ? body[1] : 0;
+                if (rc === 0) {
+                  this.connected = true;
+                  this._startPing();
+                  this._emit('connect');
+                }
+              } else if (type === 0x30) {
+                if (body.length < 2) continue;
+                const tLen = (body[0] << 8) | body[1];
+                let idx = 2 + tLen;
+                if (idx > body.length) continue;
+                const topic = this.dec.decode(body.subarray(2, idx));
+                const qos = (flags >> 1) & 0x03;
+                if (qos > 0) idx += 2;
+                const payload = idx <= body.length ? this.dec.decode(body.subarray(idx)) : '';
+                this._emit('message', topic, payload);
+              }
+            }
+            this.rxBuf = this.rxBuf.subarray(off);
+          };
+          ws.onerror = () => {};
+          ws.onclose = () => {
+            const wasConn = this.connected;
+            this.connected = false;
+            this._stopPing();
+            if (wasConn || !this.closedByUser) this._emit('close');
+            if (!this.closedByUser) {
+              clearTimeout(this.reconnectTimer);
+              this.reconnectTimer = setTimeout(() => this._open(), this.reconnectPeriod);
+            }
+          };
+        } catch {
+          if (!this.closedByUser) {
+            clearTimeout(this.reconnectTimer);
+            this.reconnectTimer = setTimeout(() => this._open(), this.reconnectPeriod);
+          }
+        }
+      }
+      _startPing() {
+        this._stopPing();
+        this.pingTimer = setInterval(() => {
+          if (this.connected && this.ws && this.ws.readyState === 1) {
+            try { this.ws.send(new Uint8Array([0xc0, 0x00])); } catch {}
+          }
+        }, 20000);
+      }
+      _stopPing() {
+        if (this.pingTimer) { clearInterval(this.pingTimer); this.pingTimer = null; }
+      }
+      subscribe(topic) {
+        if (!this.ws || this.ws.readyState !== 1) return;
+        const pid = this.pktId++;
+        if (this.pktId > 0xffff) this.pktId = 1;
+        const tB = this.enc.encode(topic);
+        const pl = [pid >> 8, pid & 0xff, tB.length >> 8, tB.length & 0xff, ...tB, 0x00];
+        this.ws.send(new Uint8Array([0x82, ...this._encodeRemLen(pl.length), ...pl]));
+      }
+      publish(topic, payloadStr) {
+        if (!this.ws || this.ws.readyState !== 1) return false;
+        const tB = this.enc.encode(topic);
+        const mB = this.enc.encode(payloadStr);
+        const vh = [tB.length >> 8, tB.length & 0xff, ...tB];
+        this.ws.send(new Uint8Array([0x30, ...this._encodeRemLen(vh.length + mB.length), ...vh, ...mB]));
+        return true;
+      }
+      end() {
+        this.closedByUser = true;
+        this.connected = false;
+        this._stopPing();
+        clearTimeout(this.reconnectTimer);
+        if (this.ws) {
+          try { if (this.ws.readyState === 1) this.ws.send(new Uint8Array([0xe0, 0x00])); } catch {}
+          try { this.ws.close(); } catch {}
+        }
+      }
+    }
 
     // Emotions map
     const EMOTION_FACES = {
@@ -823,10 +1336,9 @@
       badge.className = 'badge disconnected';
       text.textContent = 'Connecting...';
 
-      const clientId = 'cf-dash-' + Date.now().toString(36);
-      client = mqtt.connect(config.brokerUrl, {
+      const clientId = 'cf-dash-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 6);
+      client = new KukuWsMqttClient(config.brokerUrl, {
         clientId: clientId,
-        clean: true,
         reconnectPeriod: 3000
       });
 
@@ -834,6 +1346,7 @@
         badge.className = 'badge connected';
         text.textContent = 'MQTT Online';
         console.log('[MQTT] Connected to ' + config.brokerUrl);
+        pushLog('CMD', 'RX', `MQTT connected: ${config.brokerUrl}`);
 
         const subTopics = [
           `kuku/${config.deviceId}/telemetry`,
@@ -842,9 +1355,7 @@
           `kuku/${config.deviceId}/health`
         ];
 
-        subTopics.forEach(top => {
-          client.subscribe(top, { qos: 0 });
-        });
+        subTopics.forEach(top => client.subscribe(top));
       });
 
       client.on('close', () => {
@@ -854,26 +1365,38 @@
 
       client.on('message', (topic, message) => {
         try {
-          const json = JSON.parse(message.toString());
+          const json = JSON.parse(String(message));
           handleIncomingMqtt(topic, json);
         } catch (e) {
-          console.warn('[MQTT] Non-JSON payload on ' + topic, message.toString());
+          pushLog('ERR', 'RX', `Non-JSON on ${topic}: ${String(message).slice(0, 80)}`);
         }
       });
     }
 
     function handleIncomingMqtt(topic, j) {
+      if (!j || typeof j !== 'object') return;
       document.getElementById('lastUpdated').textContent = new Date().toLocaleTimeString();
+      const ch = String(topic || '').split('/').pop();
+      if (ch === 'telemetry') {
+        latestTelemetrySnapshot = { ...latestTelemetrySnapshot, ...j };
+        pushLog('TEL', 'RX-TEL', `mode=${j.mode || '-'} st=${j.st || '-'} cm=${j.cm ?? '-'} T=${j.tempC ?? '-'}C L=${j.lightPct ?? j.light ?? '-'}% cliff=${j.cliff ?? 0} hole=${j.hole ?? 0}`, j);
+      } else if (ch === 'status') {
+        pushLog('CMD', 'RX-ST', `robot ${j.status || JSON.stringify(j)}`, j);
+      } else if (ch === 'health') {
+        pushLog('TEL', 'RX-HLT', `type=${j.type || '-'} rssi=${j.rssi ?? '-'} ram=${j.ram ?? '-'} fw=${j.fw || '-'}`, j);
+      } else if (ch === 'event') {
+        pushLog(j.ok === false ? 'ERR' : 'CMD', 'RX-EVT', JSON.stringify(j), j);
+      }
 
       // 1. Status / Mode
       if (j.status === 'offline') {
         document.getElementById('currentModeText').textContent = 'OFFLINE';
-        const badge = document.getElementById('modeBadge');
+        const badge = document.getElementById('robotModeBadge');
         if (badge) badge.className = 'badge disconnected';
         updateModeButtons(null);
       } else if (j.status === 'online') {
-        const badge = document.getElementById('modeBadge');
-        if (badge) badge.className = 'badge';
+        const badge = document.getElementById('robotModeBadge');
+        if (badge) badge.className = 'badge connected';
         if (document.getElementById('currentModeText').textContent === 'OFFLINE') {
           document.getElementById('currentModeText').textContent = 'ONLINE';
           sendCommand({ v: 1, cmd: 'robot', action: 'status' });
@@ -900,7 +1423,7 @@
         document.getElementById('readoutCenter').textContent = distCenter + ' cm';
         document.getElementById('readoutRight').textContent = distRight + ' cm';
         document.getElementById('metricDist').textContent = distCenter;
-        document.getElementById('lcdBubble').textContent = `SCAN COMPLETE|L:${distLeft} C:${distCenter} R:${distRight} cm`;
+        setLcdBubble(`SCAN COMPLETE|L:${distLeft} C:${distCenter} R:${distRight} cm`);
         drawRadar();
       }
 
@@ -923,13 +1446,16 @@
           stopScanAnimation();
           sweepAngle = 90;
           drawRadar();
-          document.getElementById('lcdBubble').textContent = 'SERVO CENTERED|Front 90 deg ready';
+          setLcdBubble('SERVO CENTERED|Front 90 deg ready');
         }
-        if (j.action === 'status' || j.status === true) {
+        const matchesPending = pendingStatusReqId && j.id === pendingStatusReqId;
+        if (j.action === 'status' || j.status === true || matchesPending) {
+          statusQueryResolved = true;
+          clearTimeout(statusFallbackTimer);
           const bStatus = document.getElementById('btnQueryStatus');
           if (bStatus) bStatus.textContent = 'Query Status';
           const modeUpper = (j.mode || 'ONLINE').toUpperCase();
-          document.getElementById('lcdBubble').textContent = `STATUS: ${modeUpper}|Speed: ${j.spd || 255}|ST: ${j.st || 'I'}`;
+          setLcdBubble(`STATUS: ${modeUpper}|Spd:${j.spd ?? 255} ST:${j.st || 'I'}|D:${j.cm ?? distCenter}cm`);
           if (j.cm != null) {
             distCenter = j.cm;
             document.getElementById('metricDist').textContent = j.cm;
@@ -1016,7 +1542,7 @@
         document.getElementById('lcdFace').textContent = EMOTION_FACES[j.emotion];
       }
       if (j.text) {
-        document.getElementById('lcdBubble').textContent = j.text.replace(/\|/g, '\n');
+        setLcdBubble(j.text);
       }
 
       // 11. Active Wi-Fi AP Telemetry, Scan Results & Switch Events
@@ -1073,17 +1599,21 @@
 
     // --- Command Publisher ---
     function sendCommand(payload) {
+      const cmdSummary = payload.cmd === 'say'
+        ? `say "${payload.text}" (${payload.secs || 10}s)`
+        : JSON.stringify(payload);
       if (!client || !client.connected) {
-        console.warn('MQTT not connected; attempting HTTP worker fallback if configured');
+        pushLog('CMD', 'TX-HTTP', cmdSummary, payload);
         if (config.workerUrl) {
           fetch(config.workerUrl + '/api/command', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(payload)
-          }).catch(console.error);
+          }).catch((err) => pushLog('ERR', 'TX-ERR', err.message || 'HTTP command failed'));
         }
         return;
       }
+      pushLog('CMD', 'TX', cmdSummary, payload);
       const topic = `kuku/${config.deviceId}/command`;
       client.publish(topic, JSON.stringify(payload));
     }
@@ -1096,11 +1626,13 @@
         action: action,
         ms: action === 'stop' ? 0 : 1000
       });
-      document.getElementById('lcdBubble').textContent = 'MANUAL ' + action.toUpperCase() + '|Executing move';
+      setLcdBubble('MANUAL ' + action.toUpperCase() + '|Executing move');
     }
 
-    function sendAction(action) {
-      sendCommand({ v: 1, cmd: 'robot', action: action });
+    function sendAction(action, extraId = null) {
+      const payload = { v: 1, cmd: 'robot', action: action };
+      if (extraId) payload.id = extraId;
+      sendCommand(payload);
     }
 
     function triggerScan() {
@@ -1108,10 +1640,9 @@
       const bRadar = document.getElementById('btnRadarScan');
       if (bScan) bScan.textContent = '⏳ Scanning...';
       if (bRadar) bRadar.textContent = '⏳ Scanning...';
-      document.getElementById('lcdBubble').textContent = 'RADAR SCAN|Sweeping 0°-180°|Detecting obstacles...';
+      setLcdBubble('RADAR SCAN|Sweeping 0-180|Detecting...');
       startScanAnimation();
       sendAction('span');
-      // Watchdog: reset button labels after 7s if ACK dropped
       setTimeout(() => {
         if (isScanning) {
           stopScanAnimation();
@@ -1127,7 +1658,7 @@
       stopScanAnimation();
       sweepAngle = 90;
       drawRadar();
-      document.getElementById('lcdBubble').textContent = 'SERVO CENTER|Front 90 deg|Aligned center';
+      setLcdBubble('SERVO CENTER|Front 90 deg|Aligned center');
       sendAction('center');
       setTimeout(() => {
         if (bCenter && bCenter.textContent === '⏳ Centering...') {
@@ -1136,16 +1667,191 @@
       }, 2000);
     }
 
+    async function applyWorkerStatusFallback(bStatus) {
+      if (!config.workerUrl) {
+        if (bStatus) bStatus.textContent = 'Query Status';
+        return;
+      }
+      try {
+        const res = await fetch(config.workerUrl + '/api/status?live=1');
+        const data = await res.json();
+        const live = data?.live;
+        if (live?.telemetry) handleIncomingMqtt(`kuku/${config.deviceId}/telemetry`, live.telemetry);
+        if (live?.health) handleIncomingMqtt(`kuku/${config.deviceId}/health`, live.health);
+        if (live?.ack) handleIncomingMqtt(`kuku/${config.deviceId}/event`, live.ack);
+        if (live?.status) handleIncomingMqtt(`kuku/${config.deviceId}/status`, live.status);
+        if (!live?.online && !live?.ack && !live?.telemetry) {
+          setLcdBubble('STATUS TIMEOUT|Robot offline?|Check power/WiFi');
+          pushLog('ERR', 'RX-ST', 'No status ACK from Mega (MQTT + Worker fallback)');
+        }
+      } catch (err) {
+        pushLog('ERR', 'RX-ERR', 'Worker status fallback failed: ' + (err.message || err));
+      } finally {
+        if (bStatus) bStatus.textContent = 'Query Status';
+      }
+    }
+
     function queryStatus() {
       const bStatus = document.getElementById('btnQueryStatus');
+      const reqId = 'qs-' + Date.now().toString(36);
+      pendingStatusReqId = reqId;
+      statusQueryResolved = false;
+      clearTimeout(statusFallbackTimer);
       if (bStatus) bStatus.textContent = '⏳ Querying...';
-      document.getElementById('lcdBubble').textContent = 'QUERY STATUS|Requesting telemetry|From Mega MCU...';
-      sendAction('status');
-      setTimeout(() => {
-        if (bStatus && bStatus.textContent === '⏳ Querying...') {
-          bStatus.textContent = 'Query Status';
+      setLcdBubble('QUERY STATUS|Requesting info|From Mega MCU...');
+
+      if (client && client.connected) {
+        sendAction('status', reqId);
+        statusFallbackTimer = setTimeout(() => {
+          if (!statusQueryResolved) applyWorkerStatusFallback(bStatus);
+        }, 2200);
+      } else {
+        applyWorkerStatusFallback(bStatus);
+      }
+    }
+
+    // --- Direct Dual-LCD Messenger ---
+    function updateLcdCharCount() {
+      const inp = document.getElementById('lcdSayInput');
+      const cnt = document.getElementById('lcdCharCount');
+      if (!inp || !cnt) return;
+      cnt.textContent = `${inp.value.length}/${LCD_MAX_CHARS}`;
+    }
+
+    async function sendLcdMessage() {
+      const inp = document.getElementById('lcdSayInput');
+      const secsEl = document.getElementById('lcdSaySecs');
+      const btn = document.getElementById('btnSendLcd');
+      const clean = sanitizeLcdClient(inp?.value || '', LCD_MAX_CHARS);
+      const secs = Math.min(120, Math.max(2, parseInt(secsEl?.value || '10', 10) || 10));
+      if (!clean) {
+        setLcdBubble('LCD MSG EMPTY|Type ASCII text|max 48 chars');
+        return;
+      }
+      setLcdBubble(clean);
+      const payload = { v: 1, id: 'lcd-' + Date.now().toString(36), cmd: 'say', text: clean, secs };
+      if (client && client.connected) {
+        sendCommand(payload);
+      } else if (config.workerUrl) {
+        if (btn) btn.disabled = true;
+        try {
+          pushLog('CMD', 'TX-LCD', `HTTP say "${clean}" (${secs}s)`);
+          const res = await fetch(config.workerUrl + '/api/lcd', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ text: clean, secs })
+          });
+          if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        } catch (err) {
+          pushLog('ERR', 'TX-ERR', 'LCD send failed: ' + (err.message || err));
+        } finally {
+          if (btn) btn.disabled = false;
         }
-      }, 2500);
+      }
+      if (inp) { inp.value = ''; updateLcdCharCount(); }
+    }
+
+    // --- Cloudflare Workers AI Console ---
+    function appendAiChat(role, text, meta = '') {
+      const feed = document.getElementById('aiChatFeed');
+      if (!feed) return;
+      const div = document.createElement('div');
+      div.className = `ai-msg ${role}`;
+      div.textContent = text;
+      if (meta) {
+        const m = document.createElement('div');
+        m.className = 'ai-msg-meta';
+        m.textContent = meta;
+        div.appendChild(m);
+      }
+      feed.appendChild(div);
+      feed.scrollTop = feed.scrollHeight;
+    }
+
+    async function checkWorkerAiHealth() {
+      const badge = document.getElementById('aiModelBadge');
+      if (!config.workerUrl || !badge) return;
+      try {
+        const res = await fetch(config.workerUrl + '/api/health');
+        const j = await res.json();
+        badge.textContent = j.aiConfigured
+          ? `Workers AI: ${String(j.aiModel || 'ready').split('/').pop()}`
+          : 'AI Binding Offline';
+      } catch {
+        badge.textContent = 'Worker Unreachable';
+      }
+    }
+
+    async function fetchWorkerLogs() {
+      if (!config.workerUrl) return;
+      try {
+        const res = await fetch(config.workerUrl + '/api/logs?waitMs=1000');
+        const j = await res.json();
+        if (j.status) handleIncomingMqtt(`kuku/${config.deviceId}/status`, j.status);
+        if (j.telemetry) handleIncomingMqtt(`kuku/${config.deviceId}/telemetry`, j.telemetry);
+        if (j.health) handleIncomingMqtt(`kuku/${config.deviceId}/health`, j.health);
+        if (j.ack) handleIncomingMqtt(`kuku/${config.deviceId}/event`, j.ack);
+      } catch (err) {
+        pushLog('ERR', 'RX-ERR', 'Log refresh failed: ' + (err.message || err));
+      }
+    }
+
+    async function sendAiPrompt(presetText = null) {
+      const inp = document.getElementById('aiPromptInput');
+      const btn = document.getElementById('btnAiSend');
+      const syncChk = document.getElementById('aiSyncLcdCheck');
+      const prompt = String(presetText != null ? presetText : (inp?.value || '')).trim();
+      if (!prompt) return;
+      if (!config.workerUrl) {
+        appendAiChat('assistant', 'Set Cloudflare Worker API URL in Settings first.');
+        return;
+      }
+      if (inp && presetText == null) inp.value = '';
+      appendAiChat('user', prompt);
+      pushLog('AI', 'TX-AI', prompt);
+      if (btn) { btn.disabled = true; btn.textContent = 'Thinking...'; }
+
+      try {
+        const sendToLcd = Boolean(syncChk?.checked);
+        const res = await fetch(config.workerUrl + '/api/ai', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            prompt,
+            telemetry: latestTelemetrySnapshot,
+            logs: eventLogBuffer.slice(-25),
+            sendToLcd,
+            lcdSecs: 10
+          })
+        });
+        const j = await res.json();
+        if (!res.ok) throw new Error(j.error || `HTTP ${res.status}`);
+
+        if (j.snapshot?.telemetry) handleIncomingMqtt(`kuku/${config.deviceId}/telemetry`, j.snapshot.telemetry);
+        if (j.snapshot?.health) handleIncomingMqtt(`kuku/${config.deviceId}/health`, j.snapshot.health);
+        if (j.snapshot?.ack) handleIncomingMqtt(`kuku/${config.deviceId}/event`, j.snapshot.ack);
+        if (j.emotion && EMOTION_FACES[j.emotion]) {
+          document.getElementById('lcdFace').textContent = EMOTION_FACES[j.emotion];
+        }
+        const sentSay = Array.isArray(j.executedPayloads) && j.executedPayloads.some((p) => p.cmd === 'say');
+        if ((sendToLcd || sentSay) && j.lcdText) {
+          setLcdBubble(j.lcdText);
+        }
+        const cmds = (j.executedPayloads || []).map((p) => p.cmd || p.emotion).join(', ');
+        const meta = [
+          j.modelUsed ? `model=${String(j.modelUsed).split('/').pop()}` : '',
+          j.lcdText ? `LCD="${j.lcdText}"` : '',
+          cmds ? `TX=[${cmds}]` : ''
+        ].filter(Boolean).join(' · ');
+        appendAiChat('assistant', j.reply || 'Done.', meta);
+        pushLog('AI', 'RX-AI', `${j.reply || ''} ${meta}`);
+      } catch (err) {
+        const msg = err.message || 'AI request failed';
+        appendAiChat('assistant', `Error: ${msg}`);
+        pushLog('ERR', 'AI-ERR', msg);
+      } finally {
+        if (btn) { btn.disabled = false; btn.textContent = 'Ask AI'; }
+      }
     }
 
     function setMode(mode) {
@@ -1364,11 +2070,12 @@
       config.deviceId = document.getElementById('cfgDeviceId').value.trim();
       config.brokerUrl = document.getElementById('cfgBrokerUrl').value.trim();
       config.workerUrl = document.getElementById('cfgWorkerUrl').value.trim();
-      localStorage.setItem('kuku_deviceId', config.deviceId);
-      localStorage.setItem('kuku_brokerUrl', config.brokerUrl);
-      localStorage.setItem('kuku_workerUrl', config.workerUrl);
+      safeStorage.set('kuku_deviceId', config.deviceId);
+      safeStorage.set('kuku_brokerUrl', config.brokerUrl);
+      safeStorage.set('kuku_workerUrl', config.workerUrl);
       closeSettings();
       connectMqtt();
+      checkWorkerAiHealth();
     }
 
     // --- Wi-Fi Access Point Manager ---
@@ -1797,7 +2504,7 @@
           action: action,
           ms: action === 'stop' ? 0 : 1000
         });
-        document.getElementById('lcdBubble').textContent = `HAND ${action.toUpperCase()}|Gesture active`;
+        setLcdBubble(`HAND ${action.toUpperCase()}|Gesture active`);
       }
     }
 
@@ -1854,8 +2561,15 @@
 
     window.addEventListener('resize', initRadar);
     window.addEventListener('DOMContentLoaded', () => {
+      setLcdBubble('READY|Waiting for cmd|Cloudflare online');
+      const lcdInp = document.getElementById('lcdSayInput');
+      if (lcdInp) lcdInp.addEventListener('keydown', (e) => { if (e.key === 'Enter') sendLcdMessage(); });
+      const aiInp = document.getElementById('aiPromptInput');
+      if (aiInp) aiInp.addEventListener('keydown', (e) => { if (e.key === 'Enter') sendAiPrompt(); });
       initRadar();
       connectMqtt();
+      checkWorkerAiHealth();
+      renderLogStream();
     });
   </script>
 </body>
