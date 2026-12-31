@@ -27,7 +27,7 @@ Usage:
   node send.js emotion <name> [ttl_secs]
   node send.js say "<text>" [secs]
   node send.js robot <on|off|auto|manual|status|${ROBOT_ACTIONS.join('|')}> [speed N] [ms N]
-  node send.js temp
+  node send.js temp [cal <actualC>|offset <offsetC>|reset]
   node send.js light
   node send.js buzz [freq_hz] [ms]
   node send.js alert <tempC>
@@ -130,6 +130,20 @@ if (sub === 'emotion') {
   }
 } else if (sub === 'temp') {
   payload = { v: CMD_VERSION, id: reqId, cmd: 'temp' };
+  const tMode = (args[1] || '').toLowerCase();
+  if (tMode === 'reset') {
+    payload.reset = true;
+  } else if (tMode === 'cal' && args[2] != null) {
+    const actual = parseFloat(args[2]);
+    if (Number.isNaN(actual) || actual < -10 || actual > 60) printUsage(1);
+    payload.actualDeci = Math.round(actual * 10);
+  } else if (tMode === 'offset' && args[2] != null) {
+    const off = parseFloat(args[2]);
+    if (Number.isNaN(off) || off < -25 || off > 25) printUsage(1);
+    payload.offsetDeci = Math.round(off * 10);
+  } else if (args[1] != null) {
+    printUsage(1);
+  }
 } else if (sub === 'light') {
   payload = { v: CMD_VERSION, id: reqId, cmd: 'light' };
 } else if (sub === 'buzz') {

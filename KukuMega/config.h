@@ -204,6 +204,11 @@
 
 // --- Sensors / Buzzer ------------------------------------------------
 #define LM35_PIN          A0       // LM35 Vout (5V supply), INTERNAL1V1 ref
+#define LM35_VREF_MV      1100.0f  // Nominal AVR INTERNAL1V1 bandgap (mV)
+#define LM35_ADC_STEPS    1024.0f  // AVR 10-bit ADC steps (ATmega1280 datasheet 26.7)
+#define TEMP_CAL_DECI_DEFAULT 0    // Default calibration offset in 0.1 C (EEPROM persisted)
+#define TEMP_CAL_DECI_MIN    -250  // -25.0 C min calibration offset
+#define TEMP_CAL_DECI_MAX     250  // +25.0 C max calibration offset
 #define BUZZER_PIN        22       // passive buzzer via tone() / Buzzer.h (schematic v3)
 #define BUZZER_ENABLED    1        // 1 = Buzzer.h on D22 (DFPlayer removed)
 #define CHIME_ON_FACE     1        // face-change chimes via Buzzer.h

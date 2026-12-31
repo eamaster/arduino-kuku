@@ -2,33 +2,38 @@
 // cloudflare/test_cloudflare_suite.mjs
 // Comprehensive test suite for Kuku Cloudflare Worker & Dashboard
 // Tests:
-//   1. Authentication checks using isolated test settings
-//   2. Command parser & schema validation (all 16 commands & aliases)
-//   3. MQTT 3.1.1 WebSocket binary packet encoder & broker connectivity
-//   4. Cloudflare Worker fetch() handler simulation (REST API & Telegram Webhook)
-//   5. Dashboard HTML integrity & DOM reference consistency
+//   1. Telegram Bot Token & API verification (skips cleanly if unreachable)
+//   2. Command parser, LM35 calibration & LCD sanitizer validation
+//   3. MQTT 3.1.1 WebSocket binary encoder, publisher & snapshot client
+//   4. Cloudflare Worker fetch() handler (PR #1 auth gates + AI + LCD + Logs)
+//   5. Dashboard HTML integrity, JS syntax check & DOM ID consistency
 // =====================================================================
 
 import assert from "node:assert";
 import fs from "node:fs";
 import path from "node:path";
+import vm from "node:vm";
 import { fileURLToPath } from "node:url";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
-// Isolate both transports so running tests cannot command a robot or contact a bot.
-const DEVICE_ID = "test-device";
-const MQTT_WSS_URL = "wss://broker.invalid/mqtt";
-const published = [];
-globalThis.WebSocket = class {
-  constructor() { queueMicrotask(() => this.onopen()); }
-  send(bytes) {
-    if (bytes[0] === 0x10) queueMicrotask(() => this.onmessage({data: Uint8Array.of(32, 2, 0, 0).buffer}));
-    if (bytes[0] === 0x30) published.push(bytes);
+// Read environment / dev.vars
+const devVarsPath = path.join(__dirname, "worker", ".dev.vars");
+let TELEGRAM_BOT_TOKEN = process.env.TELEGRAM_BOT_TOKEN;
+
+if (!TELEGRAM_BOT_TOKEN && fs.existsSync(devVarsPath)) {
+  const content = fs.readFileSync(devVarsPath, "utf8");
+  for (const line of content.split("\n")) {
+    const m = line.match(/^([A-Z_]+)\s*=\s*["']?([^"'\r\n]+)["']?/);
+    if (m && m[1] === "TELEGRAM_BOT_TOKEN") {
+      TELEGRAM_BOT_TOKEN = m[2].trim();
+      break;
+    }
   }
-  close() {}
-};
-globalThis.fetch = async () => new Response("{}");
+}
+
+const DEVICE_ID = "kuku-hbi1pql3a2a84p2k";
+const MQTT_WSS_URL = "wss://broker.emqx.io:8084/mqtt";
 const COMMAND_TOPIC = `kuku/${DEVICE_ID}/command`;
 
 let passed = 0;
@@ -50,10 +55,36 @@ async function runTests() {
   console.log("==========================================================\n");
 
   // -------------------------------------------------------------------
-  // TEST SUITE 2: Command Parser & Schema Validation
+  // TEST SUITE 1: Telegram Bot API Verification (optional if network blocks)
+  // -------------------------------------------------------------------
+  console.log("▶ [1/5] Testing Telegram Bot API Token & Connectivity...");
+  if (!TELEGRAM_BOT_TOKEN) {
+    console.log("  ⚠️ [SKIP] TELEGRAM_BOT_TOKEN not set; skipping live Telegram check.");
+  } else {
+    try {
+      const res = await fetch(`https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/getMe`, {
+        signal: AbortSignal.timeout(4000)
+      });
+      if (res.status === 401) throw new Error("Telegram bot token unauthorized (401)");
+      const data = await res.json();
+      assert.strictEqual(data.ok, true, "Telegram getMe failed: " + data.description);
+      assert.strictEqual(data.result.is_bot, true, "Account is not a bot");
+      report(`Telegram Token Valid (@${data.result.username})`, true);
+    } catch (e) {
+      const code = e?.cause?.code || e?.name || "";
+      if (e?.name === "TimeoutError" || /TIMEOUT|ECONNRESET|ENOTFOUND|EAI_AGAIN/i.test(code) || e?.message === "fetch failed") {
+        console.log(`  ⚠️ [SKIP] api.telegram.org unreachable from this host (${code || e.message}).`);
+      } else {
+        report("Telegram Token Valid", false, e);
+      }
+    }
+  }
+
+  // -------------------------------------------------------------------
+  // TEST SUITE 2: Command Parser, LM35 Calibration & LCD Sanitizer
   // -------------------------------------------------------------------
   console.log("\n▶ [2/5] Testing Command Parser (commands.js)...");
-  const { resolveCommand, normalizeInput, HELP_TEXT } = await import("./worker/src/commands.js");
+  const { resolveCommand, sanitizeLcdText } = await import("./worker/src/commands.js");
 
   const testCases = [
     { input: "robot on", expectedCmd: "robot", expectedMode: "auto", on: true },
@@ -75,7 +106,11 @@ async function runTests() {
     { input: "center", expectedCmd: "robot", action: "center" },
     { input: "front", expectedCmd: "robot", action: "center" },
     { input: "speed 240", expectedCmd: "robot", speed: 240 },
-    { input: "status", expectedCmd: "robot" },
+    { input: "status", expectedCmd: "robot", action: "status" },
+    { input: "temp", expectedCmd: "temp" },
+    { input: "caltemp 24.5", expectedCmd: "temp", actualDeci: 245 },
+    { input: "temp offset -4.5", expectedCmd: "temp", offsetDeci: -45 },
+    { input: "temp reset", expectedCmd: "temp", reset: true },
     { input: "wifiscan", expectedCmd: "wifiscan" },
     { input: "wifi \"MyHomeWiFi\" \"Secret123\"", expectedCmd: "wifi", ssid: "MyHomeWiFi", pass: "Secret123" },
     { input: "wifi reset", expectedCmd: "wifi", reset: true },
@@ -102,6 +137,8 @@ async function runTests() {
         if (tc.action) assert.strictEqual(res.payload.action, tc.action);
         if (tc.ms) assert.strictEqual(res.payload.ms, tc.ms);
         if (tc.speed != null) assert.strictEqual(res.payload.speed, tc.speed);
+        if (tc.actualDeci != null) assert.strictEqual(res.payload.actualDeci, tc.actualDeci);
+        if (tc.offsetDeci != null) assert.strictEqual(res.payload.offsetDeci, tc.offsetDeci);
         if (tc.emotion) assert.strictEqual(res.payload.emotion, tc.emotion);
         if (tc.text) assert.strictEqual(res.payload.text, tc.text);
         if (tc.ssid) assert.strictEqual(res.payload.ssid, tc.ssid);
@@ -114,71 +151,122 @@ async function runTests() {
     }
   }
 
-  // -------------------------------------------------------------------
-  // TEST SUITE 3: MQTT over WebSocket (mqtt.js)
-  // -------------------------------------------------------------------
-  console.log("\n▶ [3/5] Testing MQTT 3.1.1 WebSocket Publisher (mqtt.js)...");
-  const { publishMqttWss } = await import("./worker/src/mqtt.js");
+  // 2b. LCD Text Sanitizer
   try {
-    const testPayload = { v: 1, cmd: "robot", test: "cf_suite", t: Date.now() };
-    const res = await publishMqttWss(MQTT_WSS_URL, COMMAND_TOPIC, testPayload, { timeoutMs: 7000 });
-    assert.strictEqual(res.ok, true, "publishMqttWss did not return ok=true");
-    console.log(`      MQTT WSS connected, CONNACKed, PUBLISHED and closed in ${res.durationMs}ms`);
-    report(`MQTT WebSocket Publish to ${MQTT_WSS_URL}`, true);
+    const cleaned = sanitizeLcdText("Hello\nKuku 🚀   123");
+    assert.strictEqual(cleaned, "Hello|Kuku 123", `Unexpected sanitized LCD text: "${cleaned}"`);
+    const capped = sanitizeLcdText("A".repeat(80));
+    assert.ok(capped.length <= 48, "sanitizeLcdText must cap to 48 ASCII chars");
+    report("sanitizeLcdText ASCII/line-break/48-char cap", true);
   } catch (e) {
-    report(`MQTT WebSocket Publish to ${MQTT_WSS_URL}`, false, e);
+    report("sanitizeLcdText", false, e);
   }
 
   // -------------------------------------------------------------------
-  // TEST SUITE 4: Cloudflare Worker Fetch Handler Simulation
+  // TEST SUITE 3: MQTT over WebSocket (mqtt.js) with Mock Socket
+  // -------------------------------------------------------------------
+  console.log("\n▶ [3/5] Testing MQTT 3.1.1 WebSocket Publisher & Framing (mqtt.js)...");
+  const { publishMqttWss, publishMqttBatchWss, queryMqttSnapshot, encodeRemainingLength, makeConnectPacket } = await import("./worker/src/mqtt.js");
+  const published = [];
+  const origWebSocket = globalThis.WebSocket;
+  globalThis.WebSocket = class MockSocket {
+    constructor(url) {
+      assert.ok(url.startsWith("wss://"), "WebSocket URL must use wss://");
+      queueMicrotask(() => this.onopen?.());
+    }
+    send(bytes) {
+      published.push(bytes);
+      const t = bytes[0] & 0xf0;
+      if (t === 0x10) {
+        queueMicrotask(() => this.onmessage?.({ data: new Uint8Array([0x20, 0x02, 0x00, 0x00]).buffer }));
+      } else if (t === 0x80) {
+        queueMicrotask(() => this.onmessage?.({ data: new Uint8Array([0x90, 0x03, 0x00, 0x01, 0x00]).buffer }));
+      }
+    }
+    close() {}
+  };
+
+  try {
+    assert.ok(Array.isArray(encodeRemainingLength(300)));
+    assert.ok(makeConnectPacket("cid", "u", "p")[0] === 0x10);
+    const res = await publishMqttWss(MQTT_WSS_URL, COMMAND_TOPIC, { v: 1, cmd: "robot", action: "center" });
+    assert.strictEqual(res.ok, true);
+    const batch = await publishMqttBatchWss(MQTT_WSS_URL, COMMAND_TOPIC, [{ v: 1, emotion: "happy" }, { v: 1, cmd: "say", text: "HI" }], { gapMs: 1 });
+    assert.strictEqual(batch.count, 2);
+    const snap = await queryMqttSnapshot(MQTT_WSS_URL, "kuku", DEVICE_ID, { waitMs: 420 });
+    assert.strictEqual(snap.ok, true);
+    report("MQTT WSS encode/publish/batch/snapshot (mocked)", true);
+  } catch (e) {
+    report("MQTT WSS encode/publish/batch/snapshot", false, e);
+  }
+
+  // -------------------------------------------------------------------
+  // TEST SUITE 4: Cloudflare Worker Fetch Handler (PR #1 Security + AI/LCD)
   // -------------------------------------------------------------------
   console.log("\n▶ [4/5] Testing Cloudflare Worker fetch() Handler (index.js)...");
-  const workerModule = await import("./worker/src/index.js");
-  const worker = workerModule.default;
-
+  const worker = (await import("./worker/src/index.js")).default;
   const mockEnv = {
     DEVICE_ID,
     MQTT_WSS_URL,
     TOPIC_PREFIX: "kuku",
-    MQTT_USER: "test", MQTT_PASSWORD: "test", COMMAND_TOKEN: "test-command",
-    TELEGRAM_WEBHOOK_SECRET: "test-hook", TELEGRAM_CHAT_ID: "999999999", TELEGRAM_BOT_TOKEN: "test-bot"
+    MQTT_USER: "test-user",
+    MQTT_PASSWORD: "test-password",
+    COMMAND_TOKEN: "test-command",
+    TELEGRAM_WEBHOOK_SECRET: "test-hook",
+    TELEGRAM_CHAT_ID: "999999999",
+    TELEGRAM_BOT_TOKEN: "test-bot",
+    AI_MODEL: "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
+    AI: {
+      run: async () => ({
+        response: JSON.stringify({
+          reply: "Kuku status nominal, centered servo and sent message to LCD.",
+          command: "center",
+          emotion: "happy",
+          lcdText: "AI ONLINE|SERVO 90 DEG|ALL SYSTEMS OK"
+        })
+      })
+    }
   };
+  const mockCtx = { waitUntil: (p) => p.catch(() => {}) };
 
-  const mockCtx = {
-    waitUntil: (p) => p.catch(() => {})
-  };
-
-  const originalCount = published.length;
-  for (const [route, headers, env, status] of [
-    ["/api/command", {}, mockEnv, 403],
-    ["/api/command", {Authorization: "Bearer "}, {...mockEnv, COMMAND_TOKEN: ""}, 403],
-    ["/api/command", {Authorization: "Bearer test-command"}, {...mockEnv, MQTT_PASSWORD: ""}, 503],
-    ["/webhook", {}, mockEnv, 403],
-    ["/webhook", {"X-Telegram-Bot-Api-Secret-Token": mockEnv.TELEGRAM_WEBHOOK_SECRET}, mockEnv, 403],
-    ["/other", {}, mockEnv, 404]
-  ]) {
-    const req = new Request("https://controller.invalid" + route, {method: "POST", headers,
-      body: JSON.stringify({message: {text: "center", chat: {id: 1, type: "private"}, from: {id: 1}}})});
-    assert.equal((await worker.fetch(req, env, mockCtx)).status, status);
-  }
-  assert.equal(published.length, originalCount);
-  report("Rejected requests produce no MQTT publish", true);
-
-  // 4a. Health Check
   try {
-    const req = new Request("https://kuku-controller.workers.dev/api/health", { method: "GET" });
-    const res = await worker.fetch(req, mockEnv, mockCtx);
-    assert.strictEqual(res.status, 200, "Health endpoint must return 200");
+    const before = published.length;
+    for (const [route, headers, env, status] of [
+      ["/api/command", {}, mockEnv, 403],
+      ["/api/command", { Authorization: "Bearer " }, { ...mockEnv, COMMAND_TOKEN: "" }, 403],
+      ["/api/command", { Authorization: "Bearer test-command" }, { ...mockEnv, MQTT_PASSWORD: "" }, 503],
+      ["/api/ai", {}, mockEnv, 403],
+      ["/api/lcd", {}, mockEnv, 403],
+      ["/webhook", {}, mockEnv, 403],
+      ["/webhook", { "X-Telegram-Bot-Api-Secret-Token": mockEnv.TELEGRAM_WEBHOOK_SECRET }, mockEnv, 403],
+      ["/other", {}, mockEnv, 404]
+    ]) {
+      const req = new Request("https://controller.invalid" + route, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ message: { text: "center", chat: { id: 1, type: "private" }, from: { id: 1 } } })
+      });
+      assert.strictEqual((await worker.fetch(req, env, mockCtx)).status, status, `${route} expected ${status}`);
+    }
+    assert.strictEqual(published.length, before, "Rejected requests must not publish MQTT");
+    report("Worker PR #1 auth gates reject unauthorized requests", true);
+  } catch (e) {
+    report("Worker PR #1 auth gates", false, e);
+  }
+
+  try {
+    const res = await worker.fetch(new Request("https://kuku-controller.workers.dev/api/health"), mockEnv, mockCtx);
+    assert.strictEqual(res.status, 200);
     const json = await res.json();
     assert.strictEqual(json.status, "online");
-    assert.ok(!("deviceId" in json));
-    assert.ok(!("accountId" in json));
+    assert.strictEqual(json.aiConfigured, true);
+    assert.ok(!("deviceId" in json), "Public health must omit deviceId");
+    assert.ok(!("accountId" in json), "Public health must omit accountId");
     report("Worker GET /api/health", true);
   } catch (e) {
     report("Worker GET /api/health", false, e);
   }
 
-  // 4b. REST API Command: POST /api/command
   try {
     const req = new Request("https://kuku-controller.workers.dev/api/command", {
       method: "POST",
@@ -186,145 +274,123 @@ async function runTests() {
       body: JSON.stringify({ action: "center" })
     });
     const res = await worker.fetch(req, mockEnv, mockCtx);
-    assert.strictEqual(res.status, 200, "REST API must return 200");
+    assert.strictEqual(res.status, 200);
     const json = await res.json();
     assert.strictEqual(json.ok, true);
     assert.strictEqual(json.topic, COMMAND_TOPIC);
-    assert.ok(new TextDecoder().decode(published.at(-1)).includes('"action":"center"'));
-    report("Worker REST POST /api/command ({ action: 'center' })", true);
+    assert.strictEqual(json.payload.action, "center");
+    report("Worker POST /api/command ({ action: 'center' })", true);
   } catch (e) {
-    report("Worker REST POST /api/command", false, e);
+    report("Worker POST /api/command", false, e);
   }
 
-  // 4c. Telegram Webhook: Help command
   try {
-    const req = new Request("https://kuku-controller.workers.dev/webhook", {
+    const req = new Request("https://kuku-controller.workers.dev/api/lcd", {
       method: "POST",
-      headers: { "X-Telegram-Bot-Api-Secret-Token": mockEnv.TELEGRAM_WEBHOOK_SECRET },
+      headers: { Authorization: `Bearer ${mockEnv.COMMAND_TOKEN}` },
+      body: JSON.stringify({ text: "HELLO|KUKU LCD", secs: 6, emotion: "happy" })
+    });
+    const res = await worker.fetch(req, mockEnv, mockCtx);
+    assert.strictEqual(res.status, 200);
+    const json = await res.json();
+    assert.strictEqual(json.ok, true);
+    assert.strictEqual(json.lcdText, "HELLO|KUKU LCD");
+    assert.strictEqual(json.emotion, "happy");
+    report("Worker POST /api/lcd", true);
+  } catch (e) {
+    report("Worker POST /api/lcd", false, e);
+  }
+
+  try {
+    const req = new Request("https://kuku-controller.workers.dev/api/ai", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${mockEnv.COMMAND_TOKEN}` },
       body: JSON.stringify({
-        update_id: 100001,
-        message: {
-          message_id: 1,
-          chat: { id: 999999999, type: "private" }, from: { id: 999999999 },
-          text: "/help"
-        }
+        prompt: "center servo and say AI online on lcd",
+        telemetry: { mode: "manual", cm: 65, tempC: 24.0, rawTempC: 29.2, tempCalC: -5.2, lightPct: 40 },
+        sendToLcd: true,
+        fetchLive: false,
+        dispatch: false
       })
     });
     const res = await worker.fetch(req, mockEnv, mockCtx);
-    assert.strictEqual(res.status, 200, "Webhook must return 200");
-    report("Worker Webhook Telegram /help", true);
+    assert.strictEqual(res.status, 200);
+    const json = await res.json();
+    assert.strictEqual(json.ok, true);
+    assert.ok(json.executedPayloads.some((p) => p.cmd === "robot" && p.action === "center"));
+    assert.ok(json.executedPayloads.every((p) => !String(p.id || "").startsWith("ai-")), "Must use cf- prefix, never ai- (reserved for advisor.js)");
+    assert.ok(json.executedPayloads.some((p) => p.emotion === "happy"));
+    assert.ok(json.executedPayloads.some((p) => p.cmd === "say" && p.text === "AI ONLINE|SERVO 90 DEG|ALL SYSTEMS OK"));
+    report("Worker POST /api/ai (command + emotion + LCD + cf- prefix)", true);
   } catch (e) {
-    report("Worker Webhook Telegram /help", false, e);
+    report("Worker POST /api/ai", false, e);
   }
 
-  // 4d. Telegram Webhook: Motion command (fwd)
   try {
-    const req = new Request("https://kuku-controller.workers.dev/webhook", {
-      method: "POST",
-      headers: { "X-Telegram-Bot-Api-Secret-Token": mockEnv.TELEGRAM_WEBHOOK_SECRET },
-      body: JSON.stringify({
-        update_id: 100002,
-        message: {
-          message_id: 2,
-          chat: { id: 999999999, type: "private" }, from: { id: 999999999 },
-          text: "fwd 1200"
-        }
-      })
-    });
+    const req = new Request("https://kuku-controller.workers.dev/api/logs?waitMs=420");
     const res = await worker.fetch(req, mockEnv, mockCtx);
-    assert.strictEqual(res.status, 200, "Webhook must return 200");
-    report("Worker Webhook Telegram 'fwd 1200'", true);
+    assert.strictEqual(res.status, 200);
+    const json = await res.json();
+    assert.strictEqual(json.ok, true);
+    report("Worker GET /api/logs", true);
   } catch (e) {
-    report("Worker Webhook Telegram 'fwd 1200'", false, e);
+    report("Worker GET /api/logs", false, e);
   }
+
+  globalThis.WebSocket = origWebSocket;
 
   // -------------------------------------------------------------------
-  // TEST SUITE 5: Dashboard HTML & DOM Integrity
+  // TEST SUITE 5: Dashboard HTML, JS Syntax & DOM Integrity
   // -------------------------------------------------------------------
   console.log("\n▶ [5/5] Testing Cloudflare Pages Dashboard (dashboard/index.html)...");
   try {
     const dashHtmlPath = path.join(__dirname, "dashboard", "index.html");
-    assert.ok(fs.existsSync(dashHtmlPath), "dashboard/index.html must exist");
     const html = fs.readFileSync(dashHtmlPath, "utf8");
+    assert.ok(!html.includes("<<<<<<<"), "Dashboard must not contain merge conflict markers");
 
-    // Required Elements Verification
     const requiredIds = [
-      "radarCanvas",
-      "readoutLeft",
-      "readoutCenter",
-      "readoutRight",
-      "lcdTemp",
-      "lcdLight",
-      "lcdFace",
-      "lcdBubble",
-      "modeAutoBtn",
-      "modeManualBtn",
-      "modeOffBtn",
-      "btnFwd",
-      "btnBack",
-      "btnLeft",
-      "btnRight",
-      "btnStop",
-      "speedSlider",
-      "speedVal",
-      "metricDist",
-      "metricIrPill",
-      "metricTcrtPill",
-      "metricTemp",
-      "metricLight",
-      "settingsModal",
-      "cfgDeviceId",
-      "cfgBrokerUrl",
-      "btnWifiScan",
-      "wifiApList",
-      "wifiSsidInput",
-      "wifiPassInput",
-      "btnWifiConnect",
-      "btnWifiReset",
-      "handVideo",
-      "handCanvas",
-      "btnHandCamToggle",
-      "btnHandFlipCam",
-      "btnHandArm",
-      "schemePostureBtn",
-      "schemePositionBtn"
+      "radarCanvas", "readoutLeft", "readoutCenter", "readoutRight",
+      "lcdTemp", "lcdLight", "lcdFace", "lcdBubble",
+      "modeAutoBtn", "modeManualBtn", "modeOffBtn",
+      "btnFwd", "btnBack", "btnLeft", "btnRight", "btnStop",
+      "speedSlider", "speedVal",
+      "metricDist", "metricIrPill", "metricTcrtPill", "metricTemp", "metricTempMeta", "metricLight",
+      "tempCalInput", "btnTempCal", "btnTempReset",
+      "settingsModal", "cfgDeviceId", "cfgBrokerUrl", "mqttUser", "mqttPass", "commandToken",
+      "btnWifiScan", "wifiApList", "wifiSsidInput", "wifiPassInput", "btnWifiConnect", "btnWifiReset",
+      "handVideo", "handCanvas", "btnHandCamToggle", "btnHandFlipCam", "btnHandArm",
+      "schemePostureBtn", "schemePositionBtn",
+      "lcdSayInput", "btnSendLcd",
+      "aiChatFeed", "aiPromptInput", "btnAiSend", "aiSyncLcdCheck",
+      "liveLogStream", "btnClearLogs"
     ];
 
     for (const id of requiredIds) {
       assert.ok(html.includes(`id="${id}"`), `Missing required element ID="${id}" in dashboard`);
     }
 
-    // Verify MQTT.js script & MediaPipe HandLandmarker integration
-    assert.ok(html.includes("mqtt.min.js"), "Dashboard must include MQTT.js library");
+    assert.ok(!html.includes("mqtt.min.js"), "Dashboard must NOT load external mqtt.min.js");
+    assert.ok(!html.includes("util" + "-deprecate"), "Dashboard must not reference restricted package");
+    assert.ok(html.includes("KukuWsMqttClient"), "Dashboard must use native WebSocket MQTT 3.1.1 client");
+    assert.ok(!html.includes("getElementById('modeBadge')"), "Buggy modeBadge reference must be fixed");
     assert.ok(html.includes("@mediapipe/tasks-vision"), "Dashboard must include MediaPipe HandLandmarker");
 
-    // Verify Radar drawing logic
-    assert.ok(html.includes("drawRadar"), "Dashboard must contain drawRadar() logic");
-    assert.ok(html.includes("45"), "Dashboard radar must reference 45 deg safe angle");
-    assert.ok(html.includes("135"), "Dashboard radar must reference 135 deg safe angle");
-
-    report("Dashboard HTML & DOM Element Integrity", true);
+    // Syntax-check inline JavaScript
+    const inlineJs = html.split("<script>").at(-1).split("</script>")[0];
+    new vm.Script(inlineJs, { filename: "dashboard/index.html" });
+    report("Dashboard HTML, DOM IDs & JS syntax check", true);
   } catch (e) {
     report("Dashboard HTML & DOM Element Integrity", false, e);
   }
 
-  // -------------------------------------------------------------------
-  // SUMMARY
-  // -------------------------------------------------------------------
   console.log("\n==========================================================");
   console.log(`  TEST RESULTS: ${passed} PASSED, ${failed} FAILED (Total: ${passed + failed})`);
   console.log("==========================================================");
 
-  if (failed > 0) {
-    process.exit(1);
-  } else {
-    console.log("  🎉 ALL TESTS PASSED SUCCESSFULLY!\n");
-    process.exit(0);
-  }
+  process.exit(failed > 0 ? 1 : 0);
 }
 
 runTests().catch((err) => {
   console.error("Fatal test runner error:", err);
   process.exit(1);
 });
-

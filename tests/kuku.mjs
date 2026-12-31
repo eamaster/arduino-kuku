@@ -40,7 +40,7 @@ test('status requires a matching live event and reports timeouts', () => {
     publish:(topic,s)=>sent=JSON.parse(s)};
   const context = vm.createContext({window:{addEventListener(){}}, localStorage:{getItem(){}},
     document:{getElementById:id=>nodes[id]??={}}, mqtt:{connect:()=>client},crypto,
-    clearTimeout(){}, setTimeout:f=>timeout=f,console});
+    TextEncoder, TextDecoder, clearTimeout(){}, setTimeout:f=>timeout=f,console});
   vm.runInContext(code,context);
   vm.runInContext("Object.assign(config,{deviceId:'unit',brokerUrl:'wss://example.org',username:crypto.randomUUID(),password:crypto.randomUUID()});drawRadar=()=>{};connectMqtt()",context);
   events.connect();
@@ -69,4 +69,14 @@ test('advisor skips missing settings and rejects credentials in the URL before c
   for (const url of ['ws://example.invalid', 'wss://user@example.invalid', 'wss://:' + crypto.randomUUID() + '@example.invalid']) {
     await assert.rejects(advisor.scheduled(event, {...settings, MQTT_WSS_URL:url}), /Invalid broker configuration/);
   }
+});
+
+test('LM35 temperature calibration commands resolve accurately', async () => {
+  const { resolveCommand, sanitizeLcdText } = await import('../cloudflare/worker/src/commands.js');
+  assert.deepEqual(resolveCommand('temp').payload, { v: 1, cmd: 'temp' });
+  assert.deepEqual(resolveCommand('caltemp 24.5').payload, { v: 1, cmd: 'temp', actualDeci: 245 });
+  assert.deepEqual(resolveCommand('calibrate temperature to 23.2').payload, { v: 1, cmd: 'temp', actualDeci: 232 });
+  assert.deepEqual(resolveCommand('temp offset -4.5').payload, { v: 1, cmd: 'temp', offsetDeci: -45 });
+  assert.deepEqual(resolveCommand('temp reset').payload, { v: 1, cmd: 'temp', reset: true });
+  assert.equal(sanitizeLcdText('T:24.0C\nOK 🚀'), 'T:24.0C|OK');
 });

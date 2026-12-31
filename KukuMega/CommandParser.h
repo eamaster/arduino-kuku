@@ -38,7 +38,11 @@ struct KukuCommand {
     bool    wifiReset;           // wifi: reset=true reverts to compile-time AP
     char    id[32];              // "id" field (request ID)
     uint16_t sampleId;
-    bool cautious;
+    bool    cautious;
+    bool    tempHasActual;       // temp: calibrate offset to actualDeci
+    bool    tempHasOffset;       // temp: set explicit offsetDeci
+    bool    tempReset;           // temp: reset calibration offset to 0
+    int16_t tempValDeci;         // temp: value in 0.1 C units
     Emotion emotion;             // parsed emotion
     uint32_t ttlSeconds;         // "ttl" field, 0 = none
     bool    valid;               // true if successfully parsed and validated
@@ -82,6 +86,44 @@ static bool findIntVal(const char* json, const char* key, int32_t& outVal) {
     while (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n') p++;
     if (!isdigit(*p) && *p != '-') return false;
     outVal = (int32_t)atol(p);
+    return true;
+}
+
+// Parses a JSON number (integer or decimal) into tenth-units (e.g. -4.5 -> -45, 24 -> 240).
+static bool findDeciVal(const char* json, const char* key, int16_t& outDeci) {
+    char pat[36];
+    snprintf(pat, sizeof(pat), "\"%s\"", key);
+    const char* p = strstr(json, pat);
+    if (!p) return false;
+    p += strlen(pat);
+    while (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n') p++;
+    if (*p != ':') return false;
+    p++;
+    while (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n') p++;
+    bool neg = false;
+    if (*p == '-') { neg = true; p++; }
+    else if (*p == '+') { p++; }
+    if (!isdigit(*p)) return false;
+    int32_t whole = 0;
+    while (isdigit(*p) && whole < 1000) {
+        whole = whole * 10 + (*p - '0');
+        p++;
+    }
+    int32_t frac = 0;
+    if (*p == '.') {
+        p++;
+        if (isdigit(*p)) {
+            frac = *p - '0';
+            p++;
+            // Round half-up on hundredths digit
+            if (isdigit(*p) && *p >= '5') frac++;
+        }
+    }
+    int32_t deci = whole * 10 + frac;
+    if (neg) deci = -deci;
+    if (deci < -32000) deci = -32000;
+    if (deci > 32000) deci = 32000;
+    outDeci = (int16_t)deci;
     return true;
 }
 
@@ -143,6 +185,30 @@ public:
         char cmdStr[12];
         if (findStringVal(buf, "cmd", cmdStr, sizeof(cmdStr))) {
             if (strcmp_P(cmdStr, PSTR("temp")) == 0) {
+                int32_t iv = 0;
+                int16_t dv = 0;
+                findBoolVal(buf, "reset", cmd.tempReset);
+                if (findIntVal(buf, "actualDeci", iv)) {
+                    if (iv < -100) iv = -100;
+                    if (iv > 600) iv = 600;
+                    cmd.tempHasActual = true;
+                    cmd.tempValDeci = (int16_t)iv;
+                } else if (findDeciVal(buf, "actual", dv)) {
+                    if (dv < -100) dv = -100;
+                    if (dv > 600) dv = 600;
+                    cmd.tempHasActual = true;
+                    cmd.tempValDeci = dv;
+                } else if (findIntVal(buf, "offsetDeci", iv)) {
+                    if (iv < TEMP_CAL_DECI_MIN) iv = TEMP_CAL_DECI_MIN;
+                    if (iv > TEMP_CAL_DECI_MAX) iv = TEMP_CAL_DECI_MAX;
+                    cmd.tempHasOffset = true;
+                    cmd.tempValDeci = (int16_t)iv;
+                } else if (findDeciVal(buf, "offset", dv)) {
+                    if (dv < TEMP_CAL_DECI_MIN) dv = TEMP_CAL_DECI_MIN;
+                    if (dv > TEMP_CAL_DECI_MAX) dv = TEMP_CAL_DECI_MAX;
+                    cmd.tempHasOffset = true;
+                    cmd.tempValDeci = dv;
+                }
                 cmd.type  = CmdType::TEMP;
                 cmd.valid = true;
                 return cmd;

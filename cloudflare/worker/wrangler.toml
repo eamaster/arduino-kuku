@@ -1,3 +1,28 @@
 name = "kuku-controller"
 main = "src/index.js"
-compatibility_date = "2024-01-01"
+compatibility_date = "2026-12-24"
+account_id = "767ce92674d0bd477eef696c995faf16"
+
+[ai]
+binding = "AI"
+
+[observability]
+enabled = true
+
+[observability.traces]
+enabled = true
+
+[vars]
+CLOUDFLARE_ACCOUNT_ID = "767ce92674d0bd477eef696c995faf16"
+DEVICE_ID = "kuku-hbi1pql3a2a84p2k"
+MQTT_WSS_URL = "wss://broker.emqx.io:8084/mqtt"
+TOPIC_PREFIX = "kuku"
+AI_MODEL = "@cf/meta/llama-3.3-70b-instruct-fp8-fast"
+AI_FALLBACK_MODEL = "@cf/meta/llama-3.1-8b-instruct-fp8"
+
+# Optional production auth secrets (set via `npx wrangler secret put`):
+#   TELEGRAM_BOT_TOKEN
+#   TELEGRAM_WEBHOOK_SECRET
+#   TELEGRAM_CHAT_ID
+#   COMMAND_TOKEN
+#   MQTT_USER / MQTT_PASSWORD
