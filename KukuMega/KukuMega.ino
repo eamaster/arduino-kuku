@@ -1191,6 +1191,27 @@ void loop() {
     nav.maintainPulses();
 #endif
     net.loop();
+    {
+        static uint32_t lastEspWarnMs = 0;
+        static bool espWarnShown = false;
+        if (!net.isEspAlive()) {
+            if (!espWarnShown || (now - lastEspWarnMs >= 15000UL)) {
+                lastEspWarnMs = now;
+                espWarnShown = true;
+                char msg[28];
+                strcpy_P(msg, PSTR("ESP NO 3.3V|CHECK MB102"));
+                display.say(msg, 4);
+#if DEBUG_ENABLED
+                Serial.println(F("[ESP] NO 3.3V / no AT response (CHECK MB102)"));
+#endif
+            }
+        } else if (espWarnShown) {
+            espWarnShown = false;
+            display.clearSay();
+            display.drawEmotion(state.displayEmotion());
+            display.setConnectedDot(net.isMqttConnected());
+        }
+    }
 
     // -- Buzzer sequencer + temperature sampling / telemetry ----------
     buzzer.loop();

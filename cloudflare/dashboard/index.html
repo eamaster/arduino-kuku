@@ -1016,7 +1016,7 @@
       </div>
       <div>
         <label style="font-size:0.85rem; color:var(--text-muted); display:block; margin-bottom:4px;">Cloudflare Worker API (Optional)</label>
-        <input type="text" id="cfgWorkerUrl" placeholder="https://kuku-controller.your-subdomain.workers.dev">
+        <input type="text" id="cfgWorkerUrl" value="https://kuku-controller.smah0085.workers.dev" placeholder="https://kuku-controller.your-subdomain.workers.dev">
       </div>
       <div>
         <label style="font-size:0.85rem; color:var(--text-muted); display:block; margin-bottom:4px;">MQTT Username (Optional, private broker)</label>
@@ -1031,6 +1031,7 @@
         <input type="password" id="commandToken" autocomplete="off">
       </div>
       <div class="modal-actions">
+        <button class="btn-cancel" onclick="resetSettingsDefaults()">Reset Defaults</button>
         <button class="btn-cancel" onclick="closeSettings()">Cancel</button>
         <button class="btn-save" onclick="saveSettings()">Save & Reconnect</button>
       </div>
@@ -1056,18 +1057,31 @@
       }
     });
 
+    // Single source of truth for default controller endpoints
+    const DEFAULT_CONFIG = Object.freeze({
+      deviceId: 'kuku-hbi1pql3a2a84p2k',
+      brokerUrl: 'wss://broker.emqx.io:8084/mqtt',
+      workerUrl: 'https://kuku-controller.smah0085.workers.dev'
+    });
+
     // Safe storage wrapper with in-memory fallback (avoids SecurityError under strict policies)
     const memStore = new Map();
     const safeStorage = {
       get(key, fallback = '') {
+        const useVal = (v) => {
+          if (v === null || v === undefined) return null;
+          const s = String(v);
+          if (fallback !== '' && s.trim() === '') return null;
+          return fallback !== '' ? s.trim() : s;
+        };
         try {
           const desc = Object.getOwnPropertyDescriptor(window, 'localStorage');
           const store = desc && typeof desc.get === 'function' ? desc.get.call(window) : (typeof localStorage !== 'undefined' ? localStorage : null);
-          const v = store ? store.getItem(key) : null;
-          return v !== null ? v : (memStore.has(key) ? memStore.get(key) : fallback);
-        } catch {
-          return memStore.has(key) ? memStore.get(key) : fallback;
-        }
+          const v = store ? useVal(store.getItem(key)) : null;
+          if (v !== null) return v;
+        } catch {}
+        const mv = memStore.has(key) ? useVal(memStore.get(key)) : null;
+        return mv !== null ? mv : fallback;
       },
       set(key, val) {
         memStore.set(key, String(val));
@@ -1081,9 +1095,9 @@
 
     // Configuration defaults with safeStorage persistence
     const config = {
-      deviceId: safeStorage.get('kuku_deviceId', 'kuku-hbi1pql3a2a84p2k'),
-      brokerUrl: safeStorage.get('kuku_brokerUrl', 'wss://broker.emqx.io:8084/mqtt'),
-      workerUrl: safeStorage.get('kuku_workerUrl', 'https://kuku-controller.smah0085.workers.dev'),
+      deviceId: safeStorage.get('kuku_deviceId', DEFAULT_CONFIG.deviceId),
+      brokerUrl: safeStorage.get('kuku_brokerUrl', DEFAULT_CONFIG.brokerUrl),
+      workerUrl: safeStorage.get('kuku_workerUrl', DEFAULT_CONFIG.workerUrl),
       username: '',
       password: '',
       token: ''
@@ -1245,6 +1259,51 @@
         out.set(b, a.length);
         return out;
       }
+      _processChunk(chunk) {
+        this.rxBuf = this._concat(this.rxBuf, chunk);
+        let off = 0;
+        while (off + 2 <= this.rxBuf.length) {
+          const fixed = this.rxBuf[off];
+          const rem = this._decodeRemLen(this.rxBuf, off + 1);
+          if (!rem) break;
+          const total = 1 + rem.bytes + rem.value;
+          if (off + total > this.rxBuf.length) break;
+          const type = fixed & 0xf0;
+          const flags = fixed & 0x0f;
+          const body = this.rxBuf.subarray(off + 1 + rem.bytes, off + total);
+          off += total;
+          if (type === 0x20) {
+            const rc = body.length >= 2 ? body[1] : 255;
+            if (rc === 0) {
+              this.connected = true;
+              this._startPing();
+              this._emit('connect');
+            } else {
+              this._emit('error', new Error('MQTT CONNACK code ' + rc));
+            }
+          } else if (type === 0x90) {
+            const pid = body.length >= 2 ? ((body[0] << 8) | body[1]) : 0;
+            const cb = this.pendingSubs.get(pid);
+            if (cb) {
+              this.pendingSubs.delete(pid);
+              const granted = [];
+              for (let i = 2; i < body.length; i++) granted.push({ qos: body[i] });
+              cb(null, granted);
+            }
+          } else if (type === 0x30) {
+            if (body.length < 2) continue;
+            const tLen = (body[0] << 8) | body[1];
+            let idx = 2 + tLen;
+            if (idx > body.length) continue;
+            const topic = this.dec.decode(body.subarray(2, idx));
+            const qos = (flags >> 1) & 0x03;
+            if (qos > 0) idx += 2;
+            const payload = idx <= body.length ? this.dec.decode(body.subarray(idx)) : '';
+            this._emit('message', topic, payload, { retain: Boolean(flags & 0x01), qos });
+          }
+        }
+        this.rxBuf = this.rxBuf.subarray(off);
+      }
       _open() {
         if (this.closedByUser) return;
         try {
@@ -1270,52 +1329,15 @@
             ws.send(new Uint8Array([0x10, ...this._encodeRemLen(vh.length + pl.length), ...vh, ...pl]));
           };
           ws.onmessage = (ev) => {
-            const chunk = ev.data instanceof ArrayBuffer ? new Uint8Array(ev.data) : new Uint8Array(0);
-            this.rxBuf = this._concat(this.rxBuf, chunk);
-            let off = 0;
-            while (off + 2 <= this.rxBuf.length) {
-              const fixed = this.rxBuf[off];
-              const rem = this._decodeRemLen(this.rxBuf, off + 1);
-              if (!rem) break;
-              const total = 1 + rem.bytes + rem.value;
-              if (off + total > this.rxBuf.length) break;
-              const type = fixed & 0xf0;
-              const flags = fixed & 0x0f;
-              const body = this.rxBuf.subarray(off + 1 + rem.bytes, off + total);
-              off += total;
-              if (type === 0x20) {
-                const rc = body.length === 2 ? body[1] : 255;
-                if (rc === 0) {
-                  this.connected = true;
-                  this._startPing();
-                  this._emit('connect');
-                } else {
-                  this._emit('error', new Error('MQTT CONNACK code ' + rc));
-                }
-              } else if (type === 0x90) {
-                const pid = body.length >= 2 ? ((body[0] << 8) | body[1]) : 0;
-                const cb = this.pendingSubs.get(pid);
-                if (cb) {
-                  this.pendingSubs.delete(pid);
-                  const granted = [];
-                  for (let i = 2; i < body.length; i++) granted.push({ qos: body[i] });
-                  cb(null, granted);
-                }
-              } else if (type === 0x30) {
-                if (body.length < 2) continue;
-                const tLen = (body[0] << 8) | body[1];
-                let idx = 2 + tLen;
-                if (idx > body.length) continue;
-                const topic = this.dec.decode(body.subarray(2, idx));
-                const qos = (flags >> 1) & 0x03;
-                if (qos > 0) idx += 2;
-                const payload = idx <= body.length ? this.dec.decode(body.subarray(idx)) : '';
-                this._emit('message', topic, payload, { retain: Boolean(flags & 0x01), qos });
-              }
+            if (ev.data instanceof ArrayBuffer) {
+              this._processChunk(new Uint8Array(ev.data));
+            } else if (typeof Blob !== 'undefined' && ev.data instanceof Blob) {
+              ev.data.arrayBuffer().then((buf) => this._processChunk(new Uint8Array(buf))).catch(() => {});
             }
-            this.rxBuf = this.rxBuf.subarray(off);
           };
-          ws.onerror = () => {};
+          ws.onerror = () => {
+            this._emit('error', new Error('WebSocket connection error'));
+          };
           ws.onclose = () => {
             const wasConn = this.connected;
             this.connected = false;
@@ -1440,6 +1462,11 @@
         });
       });
 
+      client.on('error', (err) => {
+        if (session !== client) return;
+        pushLog('ERR', 'RX-ERR', 'MQTT error: ' + (err?.message || err));
+      });
+
       client.on('close', () => {
         if (session !== client) return;
         statusReady = false;
@@ -1488,6 +1515,15 @@
         if (document.getElementById('currentModeText').textContent === 'OFFLINE') {
           document.getElementById('currentModeText').textContent = 'ONLINE';
           sendCommand({ v: 1, cmd: 'robot', action: 'status' });
+        }
+      } else if (!isRetained && (ch === 'telemetry' || ch === 'event' || ch === 'health')) {
+        // Live packet proves robot is online even if an older retained LWT said offline.
+        const badge = document.getElementById('robotModeBadge');
+        if (badge) badge.className = 'badge connected';
+        const modeEl = document.getElementById('currentModeText');
+        if (modeEl && modeEl.textContent === 'OFFLINE') {
+          if (j.mode) updateModeButtons(j.mode);
+          else modeEl.textContent = 'ONLINE';
         }
       }
 
@@ -1713,7 +1749,16 @@
             method: 'POST',
             headers: workerHeaders(),
             body: JSON.stringify(payload)
-          }).catch((err) => pushLog('ERR', 'TX-ERR', err.message || 'HTTP command failed'));
+          })
+            .then((res) => {
+              if (!res.ok) throw new Error(`HTTP ${res.status}`);
+              setTimeout(() => fetchWorkerLogs(), 700);
+            })
+            .catch((err) => {
+              const msg = err.message || 'HTTP command failed';
+              pushLog('ERR', 'TX-ERR', msg);
+              setLcdBubble('CMD ERROR|' + msg.slice(0, 20));
+            });
         }
         return;
       }
@@ -2205,9 +2250,9 @@
       document.getElementById('settingsModal').classList.remove('open');
     }
     function saveSettings() {
-      config.deviceId = document.getElementById('cfgDeviceId').value.trim();
-      config.brokerUrl = document.getElementById('cfgBrokerUrl').value.trim();
-      config.workerUrl = document.getElementById('cfgWorkerUrl').value.trim();
+      config.deviceId = document.getElementById('cfgDeviceId').value.trim() || DEFAULT_CONFIG.deviceId;
+      config.brokerUrl = document.getElementById('cfgBrokerUrl').value.trim() || DEFAULT_CONFIG.brokerUrl;
+      config.workerUrl = document.getElementById('cfgWorkerUrl').value.trim() || DEFAULT_CONFIG.workerUrl;
       config.username = document.getElementById('mqttUser')?.value || '';
       config.password = document.getElementById('mqttPass')?.value || '';
       config.token = document.getElementById('commandToken')?.value || '';
@@ -2217,6 +2262,12 @@
       closeSettings();
       connectMqtt();
       checkWorkerAiHealth();
+    }
+    function resetSettingsDefaults() {
+      document.getElementById('cfgDeviceId').value = DEFAULT_CONFIG.deviceId;
+      document.getElementById('cfgBrokerUrl').value = DEFAULT_CONFIG.brokerUrl;
+      document.getElementById('cfgWorkerUrl').value = DEFAULT_CONFIG.workerUrl;
+      saveSettings();
     }
 
     // --- Wi-Fi Access Point Manager ---
@@ -2711,6 +2762,7 @@
       connectMqtt();
       checkWorkerAiHealth();
       renderLogStream();
+      setTimeout(() => { if (!statusReady) fetchWorkerLogs(); }, 2500);
     });
   </script>
 </body>

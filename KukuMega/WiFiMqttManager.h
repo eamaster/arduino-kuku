@@ -62,6 +62,7 @@ static void debugAtTx(const char* cmd) {
 class EspTcpClient : public Client {
 public:
     static const uint16_t RX_RING_SIZE = 512;
+    static const size_t   CIPSEND_CHUNK_BYTES = 64;
 
     EspTcpClient()
         : _connected(false), _head(0), _tail(0),
@@ -169,32 +170,34 @@ public:
             return 0;
         }
 
-        // Send payload bytes, then MUST wait for SEND OK before returning.
-        // Use a sliding control-only buffer so interleaved +IPD commands never
-        // fill `resp` and hide a trailing "SEND OK".
-        Serial2.write(buf, size);
-
+        // Pace payload in 64-byte chunks so ESP-01's 128-byte UART RX FIFO
+        // never overflows without RTS/CTS flow control on >256 B packets.
         char resp[64]; uint8_t ri = 0; resp[0] = '\0';
         bool sendOk = false;
+        bool sendFailed = false;
+        size_t sent = 0;
+        while (sent < size && !sendOk && !sendFailed) {
+            size_t chunk = size - sent;
+            if (chunk > CIPSEND_CHUNK_BYTES) chunk = CIPSEND_CHUNK_BYTES;
+            Serial2.write(buf + sent, chunk);
+            Serial2.flush();
+            sent += chunk;
+            if (sent < size) {
+                uint32_t paceEnd = millis() + 2UL;
+                while ((int32_t)(millis() - paceEnd) < 0) {
+                    kukuFeed();
+                    if (drainCipsendResp(resp, sizeof(resp), ri, sendOk, sendFailed)) break;
+                }
+            }
+        }
+
+        // Wait for SEND OK before returning.
+        // Sliding control-only buffer ensures interleaved +IPD commands never hide "SEND OK".
         uint32_t t = millis();
-        while (millis() - t < AT_SEND_MS) {
+        while (!sendOk && !sendFailed && (millis() - t < AT_SEND_MS)) {
             kukuFeed();
             if (Serial2.available()) {
-                char c = (char)Serial2.read();
-                bool wasIpd = (_ipdState != IPD_IDLE);
-                // Always parse +IPD / CLOSED while waiting.
-                handleChar(c);
-                if (!wasIpd && _ipdState == IPD_IDLE) {
-                    appendTail(resp, sizeof(resp), ri, c);
-                    if (strstr(resp, "SEND OK")) {
-                        sendOk = true;
-                        break;
-                    }
-                    if (strstr(resp, "SEND FAIL") || strstr(resp, "ERROR") ||
-                        strstr(resp, "CLOSED")) {
-                        break;
-                    }
-                }
+                drainCipsendResp(resp, sizeof(resp), ri, sendOk, sendFailed);
             } else {
                 checkIpdTimeout();
             }
@@ -204,6 +207,9 @@ public:
 #if DEBUG_ENABLED
             Serial.println(F("[TCP] CIPSEND missing SEND OK"));
 #endif
+            if (!sendFailed) {
+                recoverStuckCipsend();
+            }
             _connected = false;
             return 0;
         }
@@ -314,6 +320,42 @@ private:
         }
         buf[len++] = c;
         buf[len] = '\0';
+    }
+
+    // Drain available Serial2 bytes, feeding +IPD frames to ring buffer and control tokens to resp.
+    bool drainCipsendResp(char* resp, uint8_t cap, uint8_t& ri, bool& sendOk, bool& sendFailed) {
+        while (Serial2.available()) {
+            char c = (char)Serial2.read();
+            bool wasIpd = (_ipdState != IPD_IDLE);
+            handleChar(c);
+            if (!wasIpd && _ipdState == IPD_IDLE) {
+                appendTail(resp, cap, ri, c);
+                if (strstr(resp, "SEND OK")) {
+                    sendOk = true;
+                    return true;
+                }
+                if (strstr(resp, "SEND FAIL") || strstr(resp, "ERROR") ||
+                    strstr(resp, "CLOSED")) {
+                    sendFailed = true;
+                    return true;
+                }
+            }
+        }
+        checkIpdTimeout();
+        return false;
+    }
+
+    // Flush any bytes still awaited by an orphaned AT+CIPSEND before closing TCP.
+    void recoverStuckCipsend() {
+        char resp[64]; uint8_t ri = 0; resp[0] = '\0';
+        bool sendOk = false, sendFailed = false;
+        for (uint8_t i = 0; i < CIPSEND_CHUNK_BYTES; i++) {
+            kukuFeed();
+            Serial2.write((uint8_t)'\0');
+            delay(1);
+            if (drainCipsendResp(resp, sizeof(resp), ri, sendOk, sendFailed)) break;
+        }
+        atCmd("AT+CIPCLOSE", 1000, false);
     }
 
     void handleChar(char c) {
@@ -477,12 +519,11 @@ public:
             sanitizeField(saved.ssid, activeSsid_, sizeof(activeSsid_));
             sanitizeField(saved.pass, activePass_, sizeof(activePass_));
         }
-        initEsp();
+        initEsp(true);
         mqttClient.setServer(MQTT_HOST, MQTT_PORT);
         mqttClient.setCallback(onMqttMessage);
         mqttClient.setBufferSize(MQTT_PACKET_SIZE);
         mqttClient.setKeepAlive(MQTT_KEEPALIVE_S);
-        wmState = WM_WIFI_CONNECTING;
 
 #if DEBUG_ENABLED
         Serial.println(F("[NET] WiFiMqttManager begin (raw AT mode)"));
@@ -499,8 +540,7 @@ public:
         uint32_t now = millis();
         switch (wmState) {
             case WM_ESP_INIT:
-                initEsp();
-                wmState = WM_WIFI_CONNECTING;
+                if ((int32_t)(now - nextAttemptMs) >= 0) probeEspQuick();
                 break;
 
             case WM_WIFI_CONNECTING:
@@ -612,14 +652,18 @@ public:
     // re-run the whole ESP/Wi-Fi/MQTT bring-up.
     void resetEsp() {
         espResets_++;
+        espAlive_ = false;
+        tcpFailStreak_ = 0;
         tcpClient.abort();
         mqttConnected_ = false;
         subOk_ = false;
         Serial2.print(F("AT+RST\r\n"));
         wmState = WM_ESP_INIT;
         backoffMs = RECONNECT_BASE_MS;
-        nextAttemptMs = millis();
+        nextAttemptMs = millis() + 1500UL;
     }
+
+    bool         isEspAlive()       const { return espAlive_; }
 
     void drainRx() { tcpClient.available(); }
     bool         subscribedOk()     const { return subOk_; }
@@ -681,6 +725,8 @@ private:
     bool         pendingWifiVerify_ = false;
     uint8_t      wifiFailStreak_    = 0;
     int8_t       wifiNotice_        = 0;
+    bool         espAlive_          = false;
+    uint8_t      tcpFailStreak_     = 0;
 
     static void sanitizeField(const char* src, char* dst, size_t cap) {
         size_t j = 0;
@@ -819,40 +865,97 @@ private:
 #endif
     }
 
-    // ── ESP initialisation (AT ping + mode) ───────────────────────────
-    void initEsp() {
+    static void waitFeed(uint32_t ms) {
+        uint32_t end = millis() + ms;
+        while ((int32_t)(millis() - end) < 0) {
+            kukuFeed();
+            delay(10);
+        }
+    }
+
+    // ── Lightweight non-blocking ESP-01 probe while in WM_ESP_INIT ───
+    void probeEspQuick() {
+        while (Serial2.available()) {
+            Serial2.read();
+            g_espLastRxMs = millis();
+        }
+        if (sendAt("AT", 250)) {
+            initEsp(false);
+        } else {
+            espAlive_ = false;
+            nextAttemptMs = millis() + 3000UL;
+        }
+    }
+
+    // ── ESP initialisation (optional unstick + AT ping + mode) ───────
+    void initEsp(bool tryUnstick = true) {
         // Drain boot garbage
-        uint32_t end = millis() + 3000UL;
-        while (millis() < end) {
-            while (Serial2.available()) Serial2.read();
+        uint32_t end = millis() + 1200UL;
+        while ((int32_t)(millis() - end) < 0) {
+            kukuFeed();
+            while (Serial2.available()) { Serial2.read(); g_espLastRxMs = millis(); }
             delay(20);
         }
 
-        // Ping with retries at 115200
+        // Fast ping at 115200
         bool alive = false;
-        for (uint8_t i = 0; i < 4 && !alive; i++) {
-            alive = sendAt("AT", AT_SHORT_MS);
-            delay(200);
+        for (uint8_t i = 0; i < 2 && !alive; i++) {
+            alive = sendAt("AT", 500);
+            if (!alive) waitFeed(100);
         }
-        if (!alive) {
-            // Try 9600
-            Serial2.begin(9600); delay(200);
-            while (Serial2.available()) Serial2.read();
-            if (sendAt("AT", AT_SHORT_MS)) {
-                sendAt("AT+UART_DEF=115200,8,1,0,0", 2000);
-                delay(600);
-                Serial2.begin(115200); delay(300);
-                alive = sendAt("AT", AT_SHORT_MS);
-            } else {
-                Serial2.begin(115200); delay(300);
+
+        // Unstick ESP-01 if Mega reset while ESP remained mid-CIPSEND or passthrough.
+        if (!alive && tryUnstick) {
+#if DEBUG_ENABLED
+            Serial.println(F("[ESP] Unstick: +++, flush CIPSEND, CIPCLOSE, RST"));
+#endif
+            waitFeed(1100);
+            Serial2.print(F("+++"));
+            Serial2.flush();
+            waitFeed(1100);
+
+            bool sawRx = false;
+            for (uint16_t sent = 0; sent < 384 && !sawRx; sent += 32) {
+                kukuFeed();
+                for (uint8_t j = 0; j < 32; j++) Serial2.write((uint8_t)'\r');
+                Serial2.flush();
+                delay(5);
+                if (Serial2.available()) sawRx = true;
+            }
+            while (Serial2.available()) { Serial2.read(); g_espLastRxMs = millis(); }
+            Serial2.print(F("AT+CIPCLOSE\r\n"));
+            Serial2.flush();
+            waitFeed(100);
+            sendAt("AT+RST", 1500);
+            waitFeed(1200);
+            while (Serial2.available()) { Serial2.read(); g_espLastRxMs = millis(); }
+
+            alive = sendAt("AT", 600);
+            if (!alive) {
+                // Fallback probe at 9600 baud
+                Serial2.begin(9600);
+                waitFeed(200);
+                while (Serial2.available()) Serial2.read();
+                if (sendAt("AT", 600)) {
+                    sendAt("AT+UART_DEF=115200,8,1,0,0", 2000);
+                    waitFeed(600);
+                    Serial2.begin(115200);
+                    waitFeed(300);
+                    alive = sendAt("AT", 600);
+                } else {
+                    Serial2.begin(115200);
+                    waitFeed(200);
+                }
             }
         }
 
+        espAlive_ = alive;
 #if DEBUG_ENABLED
         Serial.println(alive ? F("[ESP] AT OK") : F("[ESP] WARN: no AT response (power MB102 3.3V?)"));
 #endif
         if (!alive) {
-            // ESP unpowered / dead: do not burn ~5s more on mode AT timeouts.
+            wmState = WM_ESP_INIT;
+            nextAttemptMs = millis() + 3000UL;
             return;
         }
 
@@ -869,6 +972,8 @@ private:
         sendAt("AT+CWDHCP=1,1", AT_SHORT_MS);
         delay(200);
         while (Serial2.available()) Serial2.read();
+        wmState = WM_WIFI_CONNECTING;
+        nextAttemptMs = millis();
     }
 
     // ── Join Wi-Fi using AT+CWJAP ──────────────────────────────────────
@@ -947,18 +1052,28 @@ private:
         }
 
         if (!tcpClient.connect(MQTT_HOST, MQTT_PORT)) {
+            tcpFailStreak_++;
 #if DEBUG_ENABLED
             // Wi-Fi is associated here (checked above); this is MQTT TCP only.
             Serial.println(F("[NET] WiFi OK / MQTT TCP fail"));
             Serial.println(F("[NET] Hint: use LAN broker IP if ISP/router blocks 1883."));
             Serial.println(F("[NET] Retry MQTT only (Wi-Fi kept)."));
 #endif
+            if (tcpFailStreak_ >= 3) {
+#if DEBUG_ENABLED
+                Serial.println(F("[NET] 3x TCP fail -> resetEsp()"));
+#endif
+                tcpFailStreak_ = 0;
+                resetEsp();
+                return;
+            }
             // Keep Wi-Fi; only retry MQTT/TCP. Rejoining every fail wastes time
             // and can rate-limit the hotspot (see serial_debug5/7).
             wmState = WM_MQTT_CONNECTING;
             doScheduleRetry();
             return;
         }
+        tcpFailStreak_ = 0;
 
         char willMsg[64];
         snprintf_P(willMsg, sizeof(willMsg),

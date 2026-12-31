@@ -372,6 +372,8 @@ async function runTests() {
     assert.ok(!html.includes("mqtt.min.js"), "Dashboard must NOT load external mqtt.min.js");
     assert.ok(!html.includes("util" + "-deprecate"), "Dashboard must not reference restricted package");
     assert.ok(html.includes("KukuWsMqttClient"), "Dashboard must use native WebSocket MQTT 3.1.1 client");
+    assert.ok(html.includes("DEFAULT_CONFIG"), "Dashboard must define DEFAULT_CONFIG single source of truth");
+    assert.ok(html.includes("resetSettingsDefaults"), "Dashboard must include resetSettingsDefaults()");
     assert.ok(!html.includes("getElementById('modeBadge')"), "Buggy modeBadge reference must be fixed");
     assert.ok(html.includes("@mediapipe/tasks-vision"), "Dashboard must include MediaPipe HandLandmarker");
 
@@ -379,6 +381,96 @@ async function runTests() {
     const inlineJs = html.split("<script>").at(-1).split("</script>")[0];
     new vm.Script(inlineJs, { filename: "dashboard/index.html" });
     report("Dashboard HTML, DOM IDs & JS syntax check", true);
+
+    // Behavioral regression tests: safeStorage empty-string fallback & live packet clearing OFFLINE
+    const elems = new Map();
+    const getEl = (id) => {
+      if (!elems.has(id)) {
+        elems.set(id, {
+          id,
+          textContent: "",
+          className: "",
+          value: "",
+          innerHTML: "",
+          scrollTop: 0,
+          scrollHeight: 0,
+          dataset: {},
+          classList: { toggle() {}, add() {}, remove() {} },
+          addEventListener() {},
+          appendChild() {},
+          getBoundingClientRect: () => ({ width: 300, height: 180 }),
+          getContext: () => ({ clearRect() {}, beginPath() {}, arc() {}, fill() {}, stroke() {}, moveTo() {}, lineTo() {}, fillText() {}, save() {}, restore() {}, strokeRect() {} })
+        });
+      }
+      return elems.get(id);
+    };
+    const fakeStore = new Map([
+      ["kuku_deviceId", "   "],
+      ["kuku_brokerUrl", ""],
+      ["kuku_workerUrl", ""]
+    ]);
+    const sandbox = {
+      console: { log() {}, error() {}, warn() {} },
+      setTimeout: () => 0,
+      clearTimeout() {},
+      setInterval: () => 0,
+      clearInterval() {},
+      requestAnimationFrame: () => 0,
+      cancelAnimationFrame() {},
+      performance: { now: () => 0 },
+      TextEncoder,
+      TextDecoder,
+      Map,
+      Set,
+      Date,
+      Math,
+      JSON,
+      Boolean,
+      Number,
+      String,
+      Array,
+      Object,
+      Error,
+      Uint8Array,
+      ArrayBuffer,
+      fetch: async () => ({ ok: true, json: async () => ({}) }),
+      WebSocket: class NoopWs { constructor() {} send() {} close() {} },
+      document: {
+        getElementById: getEl,
+        querySelectorAll: () => [],
+        createElement: (tag) => getEl(`_dyn_${tag}_${Math.random()}`),
+        activeElement: { tagName: "BODY" }
+      },
+      window: {
+        devicePixelRatio: 1,
+        addEventListener() {},
+        localStorage: {
+          getItem: (k) => (fakeStore.has(k) ? fakeStore.get(k) : null),
+          setItem: (k, v) => fakeStore.set(k, String(v))
+        }
+      }
+    };
+    sandbox.localStorage = sandbox.window.localStorage;
+    vm.createContext(sandbox);
+    vm.runInContext(inlineJs, sandbox, { filename: "dashboard/index.html" });
+    vm.runInContext("globalThis.__cfg = config; globalThis.__def = DEFAULT_CONFIG; globalThis.__handle = handleIncomingMqtt; globalThis.__safe = safeStorage;", sandbox);
+
+    assert.strictEqual(sandbox.__cfg.deviceId, sandbox.__def.deviceId, "Empty/whitespace kuku_deviceId must fall back to DEFAULT_CONFIG");
+    assert.strictEqual(sandbox.__cfg.brokerUrl, sandbox.__def.brokerUrl, "Empty kuku_brokerUrl must fall back to DEFAULT_CONFIG");
+    assert.strictEqual(sandbox.__cfg.workerUrl, sandbox.__def.workerUrl, "Empty kuku_workerUrl must fall back to DEFAULT_CONFIG");
+    assert.strictEqual(sandbox.__safe.get("kuku_workerUrl", "https://fallback.invalid"), "https://fallback.invalid", "safeStorage.get must ignore empty string when fallback is non-empty");
+    report("Dashboard safeStorage empty-string fallback -> DEFAULT_CONFIG", true);
+
+    // Retained LWT offline -> live telemetry packet clears OFFLINE & badge disconnected
+    sandbox.__handle(`kuku/${sandbox.__def.deviceId}/status`, { v: 1, status: "offline" }, { retain: true });
+    assert.strictEqual(getEl("currentModeText").textContent, "OFFLINE");
+    assert.strictEqual(getEl("robotModeBadge").className, "badge disconnected");
+    sandbox.__handle(`kuku/${sandbox.__def.deviceId}/telemetry`, { v: 1, mode: "manual", cm: 42 }, { retain: true });
+    assert.strictEqual(getEl("robotModeBadge").className, "badge disconnected", "Retained telemetry alone must not override retained offline LWT");
+    sandbox.__handle(`kuku/${sandbox.__def.deviceId}/telemetry`, { v: 1, mode: "manual", cm: 42 }, { retain: false });
+    assert.strictEqual(getEl("robotModeBadge").className, "badge connected", "Live telemetry must mark robotModeBadge connected");
+    assert.strictEqual(getEl("currentModeText").textContent, "MANUAL", "Live telemetry must replace OFFLINE with mode");
+    report("Dashboard live telemetry clears stale retained OFFLINE state", true);
   } catch (e) {
     report("Dashboard HTML & DOM Element Integrity", false, e);
   }
