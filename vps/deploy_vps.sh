@@ -20,7 +20,8 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 BRIDGE_DIR="${KUKU_BRIDGE_DIR:-$HOME/kuku-bridge}"
 SKILL_FILE="${KUKU_SKILL_FILE:-$HOME/.openclaw/skills/kuku-sensors/SKILL.md}"
-BACKUP_DIR="/tmp/kuku-bridge-backup-$(date +%Y%m%d-%H%M%S)"
+umask 077
+BACKUP_DIR="$(mktemp -d)"
 
 mkdir -p "$BACKUP_DIR"
 for f in health-notify.js alert-notify.js kuku-brain.js sensors.js send.js kuku-robot kuku-fwd kuku-back kuku-left kuku-right kuku-span kuku-stop-motors kuku-us-scan kuku-say kuku-emotion kuku-buzz kuku-center kuku-front kuku-wifiscan kuku-wifi; do

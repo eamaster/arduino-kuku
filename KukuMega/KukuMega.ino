@@ -409,10 +409,12 @@ static bool isDuplicateCmd(const uint8_t* p, unsigned int n) {
 static void loadSettings() {
     KukuSettings s;
     s.irOn = IR_DEFAULT_ON; s.irSens = IR_DEFAULT_SENS; s.irReact = IR_DEFAULT_REACT;
+    s.tempCalDeciC = TEMP_CAL_DECI_DEFAULT;
     if (settingsLoad(s)) {
         alertThresholdC = s.alertC; autoSleepOn = s.autoSleepOn; autoSleepPct = s.autoSleepPct;
         settingsFromEeprom = true;
     }
+    temp.setCalDeciC(s.tempCalDeciC);
 #if IR_ENABLED
     ir.setEnabled(s.irOn); ir.setSens(s.irSens); irReact = s.irReact;
 #endif
@@ -422,32 +424,42 @@ static void saveSettings() {          // byte-compare writes: no-op if unchanged
     s.alertC = (int8_t)alertThresholdC; s.autoSleepOn = autoSleepOn ? 1 : 0;
     s.autoSleepPct = autoSleepPct; s.chimeOn = 1;
     s.irOn = IR_ON_V; s.irSens = IR_ENABLED ? IR_SENS_V : IR_DEFAULT_SENS; s.irReact = IR_REACT_V;
+    s.tempCalDeciC = temp.calDeciC();
     settingsSave(s);
 }
 
-// Publish {"v":1,"id":"<DEVICE_ID>","tempC":31.7,...} (retained) on telemetry topic.
-static void publishTelemetry() {
-    char t[10];
-    temp.format(t, sizeof(t));
-    char buf[280];
-    int n = snprintf_P(buf, sizeof(buf),
-               PSTR("{\"v\":1,\"id\":\"%s\",\"tempC\":%s,\"lightPct\":%u,\"light\":%u,\"lightRaw\":%u,\"ssid\":\"%s\",\"rssi\":%d"),
-               DEVICE_ID, t, temp.lightPct(), temp.lightPct(), temp.lightRaw(), net.currentSsid(), (int)net.rssi());
+    // Publish {"v":1,"id":"<DEVICE_ID>","tempC":24.3,"tempCalC":-4.9,...} (retained)
+    // Reuses static hbuf[352] to keep ATmega1280 peak stack usage small.
+    static uint16_t sampleId = 0;
+    static uint32_t sampledAt = 0;
+    static void publishTelemetry() {
+        if (++sampleId == 0) ++sampleId;
+        sampledAt = millis();
+        char t[10], tc[10];
+        temp.format(t, sizeof(t));
+        temp.formatCal(tc, sizeof(tc));
+        int n = snprintf_P(hbuf, sizeof(hbuf),
+                   PSTR("{\"v\":1,\"id\":\"%s\",\"tempC\":%s,\"tempCalC\":%s,\"lightPct\":%u,\"light\":%u,\"lightRaw\":%u,\"ssid\":\"%s\",\"rssi\":%d"),
+                   DEVICE_ID, t, tc, temp.lightPct(), temp.lightPct(), temp.lightRaw(), net.currentSsid(), (int)net.rssi());
 #if ROBOT_ENABLED
-    n += snprintf_P(buf + n, sizeof(buf) - n,
-               PSTR(",\"cm\":%u,\"dist\":%u,\"l\":%u,\"c\":%u,\"r\":%u,\"mode\":\"%s\",\"st\":\"%c\",\"ir\":%u,\"cliff\":%u,\"hole\":%u,\"pwm\":%u"),
-               (unsigned)nav.distCm(), (unsigned)nav.distCm(),
-               (unsigned)nav.leftCm(), (unsigned)nav.centerCm(), (unsigned)nav.rightCm(),
-               nav.modeStr(), nav.stateChar(),
-               nav.isHoleOrSpaceAtBottom() ? 1 : 0,
-               nav.tcrtRawCliff() ? 1 : 0,
-               nav.isHoleOrSpaceAtBottom() ? 1 : 0,
-               (unsigned)nav.motors().speed());
+        if (n < 0 || (size_t)n >= sizeof(hbuf)) return;
+        n += snprintf_P(hbuf + n, sizeof(hbuf) - n,
+                   PSTR(",\"cm\":%u,\"dist\":%u,\"l\":%u,\"c\":%u,\"r\":%u,\"mode\":\"%s\",\"st\":\"%c\",\"ir\":%u,\"cliff\":%u,\"hole\":%u,\"pwm\":%u"),
+                   (unsigned)nav.distCm(), (unsigned)nav.distCm(),
+                   (unsigned)nav.leftCm(), (unsigned)nav.centerCm(), (unsigned)nav.rightCm(),
+                   nav.modeStr(), nav.stateChar(),
+                   nav.isHoleOrSpaceAtBottom() ? 1 : 0,
+                   nav.tcrtRawCliff() ? 1 : 0,
+                   nav.isHoleOrSpaceAtBottom() ? 1 : 0,
+                   (unsigned)nav.motors().speed());
 #endif
-    snprintf_P(buf + n, sizeof(buf) - n, PSTR("}"));
-    net.publishTelemetry(buf);
-    lastTelemetryMs = millis();
-}
+        if (n < 0 || (size_t)n >= sizeof(hbuf)) return;
+        int tail = snprintf_P(hbuf + n, sizeof(hbuf) - n, PSTR(",\"sample\":%u,\"emotion\":\"%S\"}"),
+                              sampleId, emotionToStringP(state.displayEmotion()));
+        if (tail < 0 || (size_t)tail >= sizeof(hbuf) - n) return;
+        net.publishTelemetry(hbuf);
+        lastTelemetryMs = millis();
+    }
 
 // One-shot high-temperature alert with hysteresis.
 static void checkTempAlert() {
@@ -545,18 +557,34 @@ void onMqttMessage(char* topic, uint8_t* payload, unsigned int length) {
         return;
     }
 
-    // Non-emotion commands: temperature request / buzzer beep.
+    // Non-emotion commands: temperature query / calibration / buzzer beep.
     if (cmd.type == CmdType::TEMP) {
-        temp.sample();
+        if (cmd.tempReset) {
+            temp.setCalDeciC(0);
+            temp.sample(true);
+            saveSettings();
+        } else if (cmd.tempHasActual) {
+            temp.calibrateToActualDeciC(cmd.tempValDeci);
+            saveSettings();
+        } else if (cmd.tempHasOffset) {
+            temp.setCalDeciC(cmd.tempValDeci);
+            temp.sample(true);
+            saveSettings();
+        } else {
+            temp.sample();
+        }
         display.setTemp(temp.tempC());
-        publishTelemetry();
-        char t[10];
+        char t[10], tr[10], tc[10];
         temp.format(t, sizeof(t));
-        char ackBuf[112];
+        temp.formatRaw(tr, sizeof(tr));
+        temp.formatCal(tc, sizeof(tc));
+        char ackBuf[160];
         snprintf_P(ackBuf, sizeof(ackBuf),
-                   PSTR("{\"v\":1,\"id\":\"%s\",\"ok\":true,\"cmd\":\"temp\",\"tempC\":%s,\"lightPct\":%u}"),
-                   cmd.id, t, temp.lightPct());
+                   PSTR("{\"v\":1,\"id\":\"%s\",\"ok\":true,\"cmd\":\"temp\",\"tempC\":%s,\"rawTempC\":%s,\"tempCalC\":%s,\"lightPct\":%u}"),
+                   cmd.id, t, tr, tc, temp.lightPct());
         net.publishEvent(ackBuf);
+        // Defer retained telemetry publish by ~180 ms so ESP-01 runs one AT+CIPSEND per tick.
+        lastTelemetryMs = millis() - (TELEMETRY_INTERVAL_MS - 180UL);
         return;
     }
     if (cmd.type == CmdType::SAY) {
@@ -671,10 +699,13 @@ void onMqttMessage(char* topic, uint8_t* payload, unsigned int length) {
         if (cmd.robotSpeed >= 0) nav.setSpeed((uint8_t)cmd.robotSpeed);
         if (isStatusQuery || isStatusAction) {
             nav.idlePing();
+            // Sample LM35 BEFORE sampleLight() so DEFAULT 5V AREF switch cannot disturb LM35!
+            temp.sample();
 #if LIGHT_ENABLED
             temp.sampleLight();
 #endif
-            temp.sample();
+            display.setTemp(temp.tempC());
+            display.setLight(temp.lightPct());
         }
         bool actOk = true;
         if (cmd.robotAction[0] && !isStatusAction) {
@@ -811,6 +842,20 @@ void onMqttMessage(char* topic, uint8_t* payload, unsigned int length) {
     }
 #endif
 
+    // The model may only widen the local scan threshold for a fresh sample.
+    if (cmd.sampleId || !strncmp(cmd.id, "ai-", 3)) {
+#if ROBOT_ENABLED
+        static uint16_t consumed = 0;
+        if (!cmd.sampleId || cmd.sampleId != sampleId || consumed == sampleId ||
+            millis() - sampledAt >= TELEMETRY_INTERVAL_MS || !cmd.ttlSeconds ||
+            cmd.ttlSeconds > 5 || !nav.acceptAdvice(cmd.cautious)) return;
+        consumed = sampleId;
+        if (state.hasActiveTtl()) return; // don't replace local warnings
+#else
+        return;
+#endif
+    }
+
     // Apply the new emotion (StateManager handles TTL and display state).
     bool changed = state.applyEmotion(cmd.emotion, cmd.ttlSeconds);
 
@@ -900,6 +945,7 @@ void setup() {
 
     // Bring up LCD and show splash / neutral face.
     buzzer.begin();
+    loadSettings();     // load tempCalDeciC & IR settings BEFORE temp/ir begin()
     temp.begin();
 #if SCANNER_ENABLED
     {
@@ -918,7 +964,6 @@ void setup() {
     display.setConnectedDot(false);
 
     // Initialise WiFi + MQTT manager (non-blocking; connection happens in loop()).
-    loadSettings();     // ir.begin() below keeps enable/sens from settings
     randomSeed(analogRead(A2) ^ (micros() << 3));
 #if IR_ENABLED
     ir.begin();
@@ -1096,8 +1141,39 @@ void loop() {
 #else
                     Serial.println();
 #endif
+                } else if (!strcmp(sbuf, "temp")) {
+                    temp.sample(true);
+                    display.setTemp(temp.tempC());
+                    Serial.print(F("[SERIAL] tempC=")); Serial.print(temp.tempC(), 1);
+                    Serial.print(F(" rawC=")); Serial.print(temp.rawTempC(), 1);
+                    Serial.print(F(" calC=")); Serial.print(temp.calOffsetC(), 1);
+                    Serial.print(F(" adc=")); Serial.println(temp.lastRawAdc());
+                } else if (!strncmp(sbuf, "temp cal ", 9)) {
+                    float actual = (float)atof(sbuf + 9);
+                    int16_t deci = (int16_t)(actual >= 0.0f ? (actual * 10.0f + 0.5f) : (actual * 10.0f - 0.5f));
+                    temp.calibrateToActualDeciC(deci);
+                    saveSettings();
+                    display.setTemp(temp.tempC());
+                    Serial.print(F("[SERIAL] temp calibrated -> tempC=")); Serial.print(temp.tempC(), 1);
+                    Serial.print(F(" rawC=")); Serial.print(temp.rawTempC(), 1);
+                    Serial.print(F(" calC=")); Serial.println(temp.calOffsetC(), 1);
+                } else if (!strncmp(sbuf, "temp offset ", 12)) {
+                    float off = (float)atof(sbuf + 12);
+                    int16_t deci = (int16_t)(off >= 0.0f ? (off * 10.0f + 0.5f) : (off * 10.0f - 0.5f));
+                    temp.setCalDeciC(deci);
+                    temp.sample(true);
+                    saveSettings();
+                    display.setTemp(temp.tempC());
+                    Serial.print(F("[SERIAL] temp offset=")); Serial.print(temp.calOffsetC(), 1);
+                    Serial.print(F(" tempC=")); Serial.println(temp.tempC(), 1);
+                } else if (!strcmp(sbuf, "temp reset")) {
+                    temp.setCalDeciC(0);
+                    temp.sample(true);
+                    saveSettings();
+                    display.setTemp(temp.tempC());
+                    Serial.print(F("[SERIAL] temp cal reset -> tempC=")); Serial.println(temp.tempC(), 1);
                 } else {
-                    Serial.println(F("[SERIAL] cmds: robot 1/0|manual|auto|off|nav|mtest|span|center|front|angle N|pulse US|fwd|back|left|right|stop|scan|speed N"));
+                    Serial.println(F("[SERIAL] cmds: robot 1/0|manual|auto|off|nav|temp [cal C|offset C|reset]|mtest|span|center|front|angle N|pulse US|fwd|back|left|right|stop|scan|speed N"));
                 }
             }
             slen = 0;

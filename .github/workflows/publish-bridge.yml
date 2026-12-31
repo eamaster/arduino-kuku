@@ -1,0 +1,40 @@
+name: Publish Kuku bridge
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing release tag (vX.Y.Z)
+        required: true
+        type: string
+permissions:
+  contents: read
+  packages: write
+jobs:
+  publish:
+    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Fetch bridge from release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq '.isDraft == false' | grep -qx true
+          mkdir bridge
+          cd bridge
+          for file in package.json send.js config.js config.d.ts bridge.ts local_mqtt_broker.mjs lan_cloud_bridge.mjs .env.example; do
+            gh api -H 'Accept: application/vnd.github.raw+json' "repos/$GITHUB_REPOSITORY/contents/bridge/$file?ref=$RELEASE_TAG" > "$file"
+          done
+          test "v$(node -p "require('./package.json').version")" = "$RELEASE_TAG"
+          npm pkg set "name=@${GITHUB_REPOSITORY_OWNER,,}/kuku-bridge" "repository.type=git" "repository.url=git+https://github.com/$GITHUB_REPOSITORY.git" "repository.directory=bridge" "bin.kuku-send=send.js"
+      - name: Publish to GitHub Packages
+        working-directory: bridge
+        env:
+          NODE_AUTH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          export NPM_CONFIG_USERCONFIG="$RUNNER_TEMP/kuku-publish.npmrc"
+          printf '%s\n' '//npm.pkg.github.com/:_authToken=${NODE_AUTH_TOKEN}' > "$NPM_CONFIG_USERCONFIG"
+          npm publish --registry=https://npm.pkg.github.com --access=restricted --ignore-scripts

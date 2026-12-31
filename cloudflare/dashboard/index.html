@@ -843,6 +843,7 @@
         <div class="metric-card">
           <div class="metric-label">Ambient Temp</div>
           <div class="metric-value"><span id="metricTemp">--</span> <small style="font-size:0.9rem; font-weight:normal;">°C</small></div>
+          <div id="metricTempMeta" class="ap-meta">raw --°C · cal 0.0°C</div>
         </div>
 
         <div class="metric-card">
@@ -858,6 +859,15 @@
         <div class="metric-card">
           <div class="metric-label">Wi-Fi AP / RSSI</div>
           <div class="metric-value" style="font-size:1rem;"><span id="metricWifiSsid">--</span> <small id="metricWifiRssi" style="font-size:0.8rem; color:var(--text-muted);"></small></div>
+        </div>
+      </div>
+
+      <div class="lcd-say-box">
+        <div class="metric-label">LM35 Temperature Calibration (EEPROM)</div>
+        <div class="lcd-say-row">
+          <input type="number" step="0.1" min="-10" max="60" class="wifi-input" id="tempCalInput" placeholder="Actual room °C (e.g. 24.0)">
+          <button id="btnTempCal" class="btn-primary" onclick="calibrateTemp()">Calibrate</button>
+          <button id="btnTempReset" class="settings-btn" onclick="resetTempCal()">Reset</button>
         </div>
       </div>
     </div>
@@ -1008,6 +1018,18 @@
         <label style="font-size:0.85rem; color:var(--text-muted); display:block; margin-bottom:4px;">Cloudflare Worker API (Optional)</label>
         <input type="text" id="cfgWorkerUrl" placeholder="https://kuku-controller.your-subdomain.workers.dev">
       </div>
+      <div>
+        <label style="font-size:0.85rem; color:var(--text-muted); display:block; margin-bottom:4px;">MQTT Username (Optional, private broker)</label>
+        <input type="text" id="mqttUser" autocomplete="off">
+      </div>
+      <div>
+        <label style="font-size:0.85rem; color:var(--text-muted); display:block; margin-bottom:4px;">MQTT Password (Optional, private broker)</label>
+        <input type="password" id="mqttPass" autocomplete="off">
+      </div>
+      <div>
+        <label style="font-size:0.85rem; color:var(--text-muted); display:block; margin-bottom:4px;">Worker Command Token (Optional)</label>
+        <input type="password" id="commandToken" autocomplete="off">
+      </div>
       <div class="modal-actions">
         <button class="btn-cancel" onclick="closeSettings()">Cancel</button>
         <button class="btn-save" onclick="saveSettings()">Save & Reconnect</button>
@@ -1040,7 +1062,7 @@
       get(key, fallback = '') {
         try {
           const desc = Object.getOwnPropertyDescriptor(window, 'localStorage');
-          const store = desc && typeof desc.get === 'function' ? desc.get.call(window) : null;
+          const store = desc && typeof desc.get === 'function' ? desc.get.call(window) : (typeof localStorage !== 'undefined' ? localStorage : null);
           const v = store ? store.getItem(key) : null;
           return v !== null ? v : (memStore.has(key) ? memStore.get(key) : fallback);
         } catch {
@@ -1051,7 +1073,7 @@
         memStore.set(key, String(val));
         try {
           const desc = Object.getOwnPropertyDescriptor(window, 'localStorage');
-          const store = desc && typeof desc.get === 'function' ? desc.get.call(window) : null;
+          const store = desc && typeof desc.get === 'function' ? desc.get.call(window) : (typeof localStorage !== 'undefined' ? localStorage : null);
           if (store) store.setItem(key, String(val));
         } catch {}
       }
@@ -1061,8 +1083,17 @@
     const config = {
       deviceId: safeStorage.get('kuku_deviceId', 'kuku-hbi1pql3a2a84p2k'),
       brokerUrl: safeStorage.get('kuku_brokerUrl', 'wss://broker.emqx.io:8084/mqtt'),
-      workerUrl: safeStorage.get('kuku_workerUrl', 'https://kuku-controller.smah0085.workers.dev')
+      workerUrl: safeStorage.get('kuku_workerUrl', 'https://kuku-controller.smah0085.workers.dev'),
+      username: '',
+      password: '',
+      token: ''
     };
+
+    function workerHeaders() {
+      const h = { 'Content-Type': 'application/json' };
+      if (config.token) h['Authorization'] = 'Bearer ' + config.token;
+      return h;
+    }
 
     let client = null;
     let distLeft = 0, distCenter = 0, distRight = 0;
@@ -1125,9 +1156,11 @@
 
     function setLogFilter(filter) {
       activeLogFilter = filter;
-      document.querySelectorAll('.log-filter-btn').forEach((btn) => {
-        btn.classList.toggle('active', btn.dataset.filter === filter);
-      });
+      if (typeof document.querySelectorAll === 'function') {
+        document.querySelectorAll('.log-filter-btn').forEach((btn) => {
+          btn.classList.toggle('active', btn.dataset.filter === filter);
+        });
+      }
       renderLogStream();
     }
 
@@ -1161,6 +1194,8 @@
       constructor(brokerUrl, opts = {}) {
         this.brokerUrl = brokerUrl;
         this.clientId = opts.clientId || ('cf-dash-' + Date.now().toString(36));
+        this.username = opts.username || '';
+        this.password = opts.password || '';
         this.reconnectPeriod = opts.reconnectPeriod ?? 3000;
         this.keepAliveSec = 25;
         this.connected = false;
@@ -1170,9 +1205,10 @@
         this.pingTimer = null;
         this.reconnectTimer = null;
         this.pktId = 1;
+        this.pendingSubs = new Map();
         this.enc = new TextEncoder();
         this.dec = new TextDecoder();
-        this.handlers = { connect: [], close: [], message: [] };
+        this.handlers = { connect: [], close: [], message: [], error: [] };
         this._open();
       }
       on(ev, fn) {
@@ -1218,8 +1254,19 @@
           this.rxBuf = new Uint8Array(0);
           ws.onopen = () => {
             const idB = this.enc.encode(this.clientId);
-            const vh = [0x00, 0x04, 0x4d, 0x51, 0x54, 0x54, 0x04, 0x02, 0x00, this.keepAliveSec];
+            let flags = 0x02;
             const pl = [idB.length >> 8, idB.length & 0xff, ...idB];
+            if (this.username) {
+              flags |= 0x80;
+              const uB = this.enc.encode(this.username);
+              pl.push(uB.length >> 8, uB.length & 0xff, ...uB);
+            }
+            if (this.password) {
+              flags |= 0x40;
+              const pB = this.enc.encode(this.password);
+              pl.push(pB.length >> 8, pB.length & 0xff, ...pB);
+            }
+            const vh = [0x00, 0x04, 0x4d, 0x51, 0x54, 0x54, 0x04, flags, 0x00, this.keepAliveSec];
             ws.send(new Uint8Array([0x10, ...this._encodeRemLen(vh.length + pl.length), ...vh, ...pl]));
           };
           ws.onmessage = (ev) => {
@@ -1237,11 +1284,22 @@
               const body = this.rxBuf.subarray(off + 1 + rem.bytes, off + total);
               off += total;
               if (type === 0x20) {
-                const rc = body.length >= 2 ? body[1] : 0;
+                const rc = body.length === 2 ? body[1] : 255;
                 if (rc === 0) {
                   this.connected = true;
                   this._startPing();
                   this._emit('connect');
+                } else {
+                  this._emit('error', new Error('MQTT CONNACK code ' + rc));
+                }
+              } else if (type === 0x90) {
+                const pid = body.length >= 2 ? ((body[0] << 8) | body[1]) : 0;
+                const cb = this.pendingSubs.get(pid);
+                if (cb) {
+                  this.pendingSubs.delete(pid);
+                  const granted = [];
+                  for (let i = 2; i < body.length; i++) granted.push({ qos: body[i] });
+                  cb(null, granted);
                 }
               } else if (type === 0x30) {
                 if (body.length < 2) continue;
@@ -1252,7 +1310,7 @@
                 const qos = (flags >> 1) & 0x03;
                 if (qos > 0) idx += 2;
                 const payload = idx <= body.length ? this.dec.decode(body.subarray(idx)) : '';
-                this._emit('message', topic, payload);
+                this._emit('message', topic, payload, { retain: Boolean(flags & 0x01), qos });
               }
             }
             this.rxBuf = this.rxBuf.subarray(off);
@@ -1286,12 +1344,18 @@
       _stopPing() {
         if (this.pingTimer) { clearInterval(this.pingTimer); this.pingTimer = null; }
       }
-      subscribe(topic) {
+      subscribe(topicOrList, opts, cb) {
         if (!this.ws || this.ws.readyState !== 1) return;
+        const list = Array.isArray(topicOrList) ? topicOrList : [topicOrList];
+        const callback = typeof opts === 'function' ? opts : cb;
         const pid = this.pktId++;
         if (this.pktId > 0xffff) this.pktId = 1;
-        const tB = this.enc.encode(topic);
-        const pl = [pid >> 8, pid & 0xff, tB.length >> 8, tB.length & 0xff, ...tB, 0x00];
+        const pl = [pid >> 8, pid & 0xff];
+        for (const t of list) {
+          const tB = this.enc.encode(t);
+          pl.push(tB.length >> 8, tB.length & 0xff, ...tB, 0x00);
+        }
+        if (callback) this.pendingSubs.set(pid, callback);
         this.ws.send(new Uint8Array([0x82, ...this._encodeRemLen(pl.length), ...pl]));
       }
       publish(topic, payloadStr) {
@@ -1336,17 +1400,25 @@
       badge.className = 'badge disconnected';
       text.textContent = 'Connecting...';
 
+      const factory = (typeof mqtt !== 'undefined' && mqtt && typeof mqtt.connect === 'function')
+        ? mqtt
+        : { connect: (url, opts) => new KukuWsMqttClient(url, opts) };
       const clientId = 'cf-dash-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 6);
-      client = new KukuWsMqttClient(config.brokerUrl, {
+      statusReady = false;
+      client = factory.connect(config.brokerUrl, {
         clientId: clientId,
+        username: config.username || undefined,
+        password: config.password || undefined,
+        clean: true,
+        resubscribe: false,
+        queueQoSZero: false,
         reconnectPeriod: 3000
       });
 
+      const session = client;
       client.on('connect', () => {
-        badge.className = 'badge connected';
-        text.textContent = 'MQTT Online';
-        console.log('[MQTT] Connected to ' + config.brokerUrl);
-        pushLog('CMD', 'RX', `MQTT connected: ${config.brokerUrl}`);
+        if (session !== client) return;
+        text.textContent = 'Subscribing…';
 
         const subTopics = [
           `kuku/${config.deviceId}/telemetry`,
@@ -1355,26 +1427,42 @@
           `kuku/${config.deviceId}/health`
         ];
 
-        subTopics.forEach(top => client.subscribe(top));
+        client.subscribe(subTopics, { qos: 0 }, (err, granted) => {
+          if (session !== client) return;
+          const ok = !err && (!granted || (granted.length === subTopics.length && granted.every((g) => g.qos === 0)));
+          statusReady = ok;
+          badge.className = ok ? 'badge connected' : 'badge disconnected';
+          text.textContent = ok ? 'MQTT Online' : 'Subscribe Failed';
+          if (ok) {
+            console.log('[MQTT] Connected to ' + config.brokerUrl);
+            pushLog('CMD', 'RX', `MQTT connected: ${config.brokerUrl}`);
+          }
+        });
       });
 
       client.on('close', () => {
+        if (session !== client) return;
+        statusReady = false;
         badge.className = 'badge disconnected';
         text.textContent = 'MQTT Disconnected';
       });
 
-      client.on('message', (topic, message) => {
+      client.on('message', (topic, message, packet) => {
+        if (session !== client) return;
         try {
           const json = JSON.parse(String(message));
-          handleIncomingMqtt(topic, json);
+          handleIncomingMqtt(topic, json, packet);
         } catch (e) {
           pushLog('ERR', 'RX', `Non-JSON on ${topic}: ${String(message).slice(0, 80)}`);
         }
       });
     }
 
-    function handleIncomingMqtt(topic, j) {
+    let statusReady = false;
+
+    function handleIncomingMqtt(topic, j, packet = null) {
       if (!j || typeof j !== 'object') return;
+      const isRetained = Boolean(packet && packet.retain);
       document.getElementById('lastUpdated').textContent = new Date().toLocaleTimeString();
       const ch = String(topic || '').split('/').pop();
       if (ch === 'telemetry') {
@@ -1448,14 +1536,18 @@
           drawRadar();
           setLcdBubble('SERVO CENTERED|Front 90 deg ready');
         }
-        const matchesPending = pendingStatusReqId && j.id === pendingStatusReqId;
-        if (j.action === 'status' || j.status === true || matchesPending) {
+        const matchesPending = pendingStatusReqId && j.id === pendingStatusReqId && ch === 'event' && !isRetained;
+        if (matchesPending || (!pendingStatusReqId && (j.action === 'status' || j.status === true) && !isRetained)) {
           statusQueryResolved = true;
+          pendingStatusReqId = null;
           clearTimeout(statusFallbackTimer);
           const bStatus = document.getElementById('btnQueryStatus');
-          if (bStatus) bStatus.textContent = 'Query Status';
+          if (bStatus) {
+            bStatus.disabled = false;
+            bStatus.textContent = 'Query Status';
+          }
           const modeUpper = (j.mode || 'ONLINE').toUpperCase();
-          setLcdBubble(`STATUS: ${modeUpper}|Spd:${j.spd ?? 255} ST:${j.st || 'I'}|D:${j.cm ?? distCenter}cm`);
+          setLcdBubble(`STATUS: ${modeUpper}|Speed: ${j.spd ?? 255}|ST: ${j.st || 'I'}|D: ${j.cm ?? distCenter}cm`);
           if (j.cm != null) {
             distCenter = j.cm;
             document.getElementById('metricDist').textContent = j.cm;
@@ -1510,11 +1602,23 @@
         }
       }
 
-      // 6. Ambient Temp
+      // 6. Ambient Temp & LM35 Calibration Meta
       if (j.tempC != null) {
         const tVal = Number(j.tempC);
         document.getElementById('metricTemp').textContent = isNaN(tVal) ? j.tempC : tVal.toFixed(1);
         document.getElementById('lcdTemp').textContent = 'T:' + (isNaN(tVal) ? j.tempC : tVal.toFixed(0)) + '°C';
+      }
+      if (j.rawTempC != null || j.tempCalC != null) {
+        const metaEl = document.getElementById('metricTempMeta');
+        if (metaEl) {
+          const rVal = j.rawTempC != null
+            ? Number(j.rawTempC)
+            : (j.tempC != null && j.tempCalC != null ? (Number(j.tempC) - Number(j.tempCalC)) : null);
+          const rStr = (rVal != null && !isNaN(rVal)) ? rVal.toFixed(1) : '--';
+          const cVal = j.tempCalC != null ? Number(j.tempCalC) : 0;
+          const cStr = (cVal >= 0 ? '+' : '') + cVal.toFixed(1);
+          metaEl.textContent = `raw ${rStr}°C · cal ${cStr}°C`;
+        }
       }
 
       // 7. Ambient Light
@@ -1607,7 +1711,7 @@
         if (config.workerUrl) {
           fetch(config.workerUrl + '/api/command', {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
+            headers: workerHeaders(),
             body: JSON.stringify(payload)
           }).catch((err) => pushLog('ERR', 'TX-ERR', err.message || 'HTTP command failed'));
         }
@@ -1668,8 +1772,13 @@
     }
 
     async function applyWorkerStatusFallback(bStatus) {
-      if (!config.workerUrl) {
-        if (bStatus) bStatus.textContent = 'Query Status';
+      pendingStatusReqId = null;
+      if (typeof fetch !== 'function' || !config.workerUrl) {
+        if (bStatus) {
+          bStatus.disabled = false;
+          bStatus.textContent = 'Query Status';
+        }
+        setLcdBubble('No robot reply|Check power & Wi-Fi');
         return;
       }
       try {
@@ -1681,33 +1790,62 @@
         if (live?.ack) handleIncomingMqtt(`kuku/${config.deviceId}/event`, live.ack);
         if (live?.status) handleIncomingMqtt(`kuku/${config.deviceId}/status`, live.status);
         if (!live?.online && !live?.ack && !live?.telemetry) {
-          setLcdBubble('STATUS TIMEOUT|Robot offline?|Check power/WiFi');
+          setLcdBubble('No robot reply|Check power & Wi-Fi');
           pushLog('ERR', 'RX-ST', 'No status ACK from Mega (MQTT + Worker fallback)');
         }
       } catch (err) {
+        setLcdBubble('No robot reply|Check power & Wi-Fi');
         pushLog('ERR', 'RX-ERR', 'Worker status fallback failed: ' + (err.message || err));
       } finally {
-        if (bStatus) bStatus.textContent = 'Query Status';
+        if (bStatus) {
+          bStatus.disabled = false;
+          bStatus.textContent = 'Query Status';
+        }
       }
     }
 
     function queryStatus() {
       const bStatus = document.getElementById('btnQueryStatus');
-      const reqId = 'qs-' + Date.now().toString(36);
+      const reqId = (typeof crypto !== 'undefined' && crypto.randomUUID)
+        ? crypto.randomUUID().slice(0, 18)
+        : ('qs-' + Date.now().toString(36));
       pendingStatusReqId = reqId;
       statusQueryResolved = false;
       clearTimeout(statusFallbackTimer);
-      if (bStatus) bStatus.textContent = '⏳ Querying...';
+      if (bStatus) {
+        bStatus.disabled = true;
+        bStatus.textContent = '⏳ Querying...';
+      }
       setLcdBubble('QUERY STATUS|Requesting info|From Mega MCU...');
 
-      if (client && client.connected) {
+      if (client && client.connected && statusReady) {
         sendAction('status', reqId);
         statusFallbackTimer = setTimeout(() => {
           if (!statusQueryResolved) applyWorkerStatusFallback(bStatus);
-        }, 2200);
+        }, 2500);
       } else {
         applyWorkerStatusFallback(bStatus);
       }
+    }
+
+    // --- LM35 Temperature Calibration (EEPROM-persisted) ---
+    function calibrateTemp() {
+      const inp = document.getElementById('tempCalInput');
+      const val = parseFloat(inp?.value);
+      if (Number.isNaN(val) || val < -10 || val > 60) {
+        setLcdBubble('CAL ERROR|Enter -10..60 C');
+        return;
+      }
+      const actualDeci = Math.round(val * 10);
+      setLcdBubble(`TEMP CAL|Target ${val.toFixed(1)}C|Saving EEPROM...`);
+      sendCommand({ v: 1, id: 'tc-' + Date.now().toString(36), cmd: 'temp', actualDeci });
+    }
+
+    function resetTempCal() {
+      setLcdBubble('TEMP CAL RESET|Offset 0.0C|Saving EEPROM...');
+      sendCommand({ v: 1, id: 'tr-' + Date.now().toString(36), cmd: 'temp', reset: true });
+      const inp = document.getElementById('tempCalInput');
+      if (inp) inp.value = '';
     }
 
     // --- Direct Dual-LCD Messenger ---
@@ -1738,7 +1876,7 @@
           pushLog('CMD', 'TX-LCD', `HTTP say "${clean}" (${secs}s)`);
           const res = await fetch(config.workerUrl + '/api/lcd', {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
+            headers: workerHeaders(),
             body: JSON.stringify({ text: clean, secs })
           });
           if (!res.ok) throw new Error(`HTTP ${res.status}`);
@@ -1815,7 +1953,7 @@
         const sendToLcd = Boolean(syncChk?.checked);
         const res = await fetch(config.workerUrl + '/api/ai', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: workerHeaders(),
           body: JSON.stringify({
             prompt,
             telemetry: latestTelemetrySnapshot,
@@ -2070,6 +2208,9 @@
       config.deviceId = document.getElementById('cfgDeviceId').value.trim();
       config.brokerUrl = document.getElementById('cfgBrokerUrl').value.trim();
       config.workerUrl = document.getElementById('cfgWorkerUrl').value.trim();
+      config.username = document.getElementById('mqttUser')?.value || '';
+      config.password = document.getElementById('mqttPass')?.value || '';
+      config.token = document.getElementById('commandToken')?.value || '';
       safeStorage.set('kuku_deviceId', config.deviceId);
       safeStorage.set('kuku_brokerUrl', config.brokerUrl);
       safeStorage.set('kuku_workerUrl', config.workerUrl);

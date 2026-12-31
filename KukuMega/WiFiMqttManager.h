@@ -40,7 +40,7 @@ static const uint8_t TOPIC_BUF_LEN = 48;
 // ── AT command timeout constants ──────────────────────────────────────
 static const uint32_t AT_SHORT_MS  = 1000UL;
 static const uint32_t AT_WIFI_MS   = 20000UL;  // join can take ~10-15 s
-static const uint32_t AT_TCP_MS    = 3500UL;  // short; broker down must not freeze UI/servo
+static const uint32_t AT_TCP_MS    = 5000UL;  // allow DNS + TCP handshake headroom
 static const uint32_t AT_SEND_MS   = 5000UL;
 
 #if DEBUG_ENABLED
@@ -967,13 +967,13 @@ private:
         // Use MQTT_CLIENT_ID for the broker session — NOT DEVICE_ID.
         // DEVICE_ID is only for topic paths. Sharing Client ID with MQTTX
         // causes "Session taken over (Code: 142)".
+        // Support both authenticated brokers and anonymous brokers (e.g. broker.emqx.io).
         bool ok;
-        if (strlen(MQTT_USER) > 0) {
-            ok = mqttClient.connect(MQTT_CLIENT_ID, MQTT_USER, MQTT_PASSWORD,
-                                    topicStatus, 0, true, willMsg);
+        if (MQTT_USER[0]) {
+            ok = MQTT_PASSWORD[0] &&
+                 mqttClient.connect(MQTT_CLIENT_ID, MQTT_USER, MQTT_PASSWORD, topicStatus, 0, true, willMsg);
         } else {
-            ok = mqttClient.connect(MQTT_CLIENT_ID, nullptr, nullptr,
-                                    topicStatus, 0, true, willMsg);
+            ok = mqttClient.connect(MQTT_CLIENT_ID, nullptr, nullptr, topicStatus, 0, true, willMsg);
         }
 
         if (ok) {

@@ -16,7 +16,7 @@ const SYSTEM_PROMPT = `You are Kuku AI, the edge assistant for the Kuku Arduino 
 Reply ONLY with a single valid JSON object (no markdown fences, no extra prose) matching:
 {
   "reply": "Concise answer or action confirmation (1-3 sentences, plain text).",
-  "command": "Optional Kuku command string (fwd 1000, back 1000, left 600, right 600, stop, scan, center, auto, manual, off, speed 220, status, wifiscan) or empty string.",
+  "command": "Optional Kuku command string (fwd 1000, back 1000, left 600, right 600, stop, scan, center, auto, manual, off, speed 220, status, temp, caltemp 24.0, temp offset -4.5, temp reset, wifiscan) or empty string.",
   "emotion": "Optional face emotion (happy, sad, thinking, angry, surprised, sleeping, neutral) or empty string.",
   "lcdText": "Short printable ASCII message <=48 chars for Nokia 5110 3x14 LCD using | for line breaks."
 }
@@ -26,7 +26,7 @@ Rules:
 - Keep lcdText crisp, uppercase or clean ASCII, separated by | into at most 3 short lines (each ~14 chars).
 - Never output raw emojis or non-ASCII inside lcdText.`;
 
-function makeReqId(prefix = "ai") {
+function makeReqId(prefix = "cf") {
   const rand = typeof crypto !== "undefined" && crypto.randomUUID
     ? crypto.randomUUID().slice(0, 6)
     : Math.random().toString(36).slice(2, 8);
@@ -157,11 +157,14 @@ export async function runKukuAi(env, params = {}) {
   const shouldSyncLcd = params.sendToLcd !== false || userAskedForLcd(prompt);
   const fetchLive = params.fetchLive !== false;
 
+  const mqttAuth = { username: env.MQTT_USER || undefined, password: env.MQTT_PASSWORD || undefined };
+
   // 1. Optional live MQTT snapshot (telemetry + status + health + ack)
   let snapshot = null;
   if (fetchLive && needsLiveSnapshot(prompt, params.telemetry) && mqttWss && deviceId) {
     try {
       snapshot = await queryMqttSnapshot(mqttWss, topicPrefix, deviceId, {
+        ...mqttAuth,
         commandPayload: { v: 1, id: makeReqId("qs"), cmd: "robot", action: "status" },
         waitMs: 1700,
         connectTimeoutMs: 5000
@@ -228,8 +231,8 @@ export async function runKukuAi(env, params = {}) {
       } else if (resolvedAi.payload.emotion && !parsed.emotion) {
         parsed.emotion = resolvedAi.payload.emotion;
       } else if (!(resolvedAi.payload.cmd === "robot" && resolvedAi.payload.action === "status" && snapshot?.ack)) {
-        // Avoid sending a duplicate status ping if snapshot already just queried it
-        robotPayload = { ...resolvedAi.payload, id: makeReqId("aic") };
+        // Use "cfc-" prefix (never "ai-", which KukuMega reserves for advisor.js cron packets)
+        robotPayload = { ...resolvedAi.payload, id: makeReqId("cfc") };
       }
     }
   } else {
@@ -241,7 +244,7 @@ export async function runKukuAi(env, params = {}) {
       } else if (direct.payload.emotion && !parsed.emotion) {
         parsed.emotion = direct.payload.emotion;
       } else if (!(direct.payload.cmd === "robot" && direct.payload.action === "status" && snapshot?.ack)) {
-        robotPayload = { ...direct.payload, id: makeReqId("aic") };
+        robotPayload = { ...direct.payload, id: makeReqId("cfc") };
       }
     }
   }
@@ -256,16 +259,16 @@ export async function runKukuAi(env, params = {}) {
     executedPayloads.push(robotPayload);
   }
   if (emotion) {
-    executedPayloads.push({ v: 1, id: makeReqId("aie"), emotion, ttl: Math.min(60, Math.max(5, lcdSecs)) });
+    executedPayloads.push({ v: 1, id: makeReqId("cfe"), emotion, ttl: Math.min(60, Math.max(5, lcdSecs)) });
   }
   if ((shouldSyncLcd || aiSayText) && lcdText) {
-    executedPayloads.push({ v: 1, id: makeReqId("ail"), cmd: "say", text: lcdText, secs: lcdSecs });
+    executedPayloads.push({ v: 1, id: makeReqId("cfl"), cmd: "say", text: lcdText, secs: lcdSecs });
   }
 
   let dispatchError = null;
   if (executedPayloads.length > 0 && params.dispatch !== false && mqttWss && deviceId) {
     try {
-      await publishMqttBatchWss(mqttWss, commandTopic, executedPayloads, { gapMs: 160, timeoutMs: 9000 });
+      await publishMqttBatchWss(mqttWss, commandTopic, executedPayloads, { ...mqttAuth, gapMs: 160, timeoutMs: 9000 });
     } catch (err) {
       dispatchError = err?.message || "Failed to publish AI command batch";
     }

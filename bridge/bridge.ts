@@ -66,7 +66,7 @@ const clientOpts: mqtt.IClientOptions = {
 export const mqttClient = mqtt.connect(MQTT_URL, clientOpts);
 
 mqttClient.on("connect", () => {
-  console.log(`[BRIDGE] Connected to ${MQTT_URL}`);
+  console.log(`[BRIDGE] Connected to ${new URL(MQTT_URL).host}`);
   mqttClient.subscribe([T.event, T.status, T.health], (err) => {
     if (!err) {
       console.log(`[BRIDGE] Subscribed to ${T.event}, ${T.status}, ${T.health}`);

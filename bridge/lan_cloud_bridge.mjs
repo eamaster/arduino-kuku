@@ -25,8 +25,8 @@ const {
   makeClientId,
 } = cfg;
 
-if (!CLOUD_URL) {
-  console.error('[LAN-CLOUD] Missing MQTT_CLOUD_URL in env (e.g. mqtt://broker.example.com:1883).');
+if (!/^(mqtts|wss):\/\//.test(CLOUD_URL) || !CLOUD_USER || !CLOUD_PASS) {
+  console.error('[LAN-CLOUD] Configure a TLS cloud broker URL and its credentials.');
   process.exit(1);
 }
 
@@ -54,19 +54,17 @@ function isDuplicate(dir, topic, payload) {
   if (prev && now - prev < DEDUPE_MS) return true;
   recent.set(key, now);
   if (recent.size > 500) {
-    for (const [k, ts] of recent) {
-      if (now - ts > DEDUPE_MS) recent.delete(k);
-    }
+    recent.delete(recent.keys().next().value);
   }
   return false;
 }
 
 function forwardPacket(dir, allowedTopics, targetClient, targetOk, topic, payload, pkt) {
-  if (!targetOk || pkt.retain || !allowedTopics.includes(topic)) return;
+  if (!targetOk || payload.length > 65536 || pkt.retain || !allowedTopics.includes(topic)) return;
   const s = payload.toString();
   if (isDuplicate(dir, topic, s)) return;
   targetClient.publish(topic, payload, { retain: false, qos: 0 });
-  console.log(`[LAN-CLOUD] ${dir} ${topic} ${s.slice(0, 60)}`);
+  console.log(`[LAN-CLOUD] ${dir} ${topic}`);
 }
 
 const lan = mqtt.connect(LAN_URL, {
@@ -104,7 +102,7 @@ function seedCloudFromLan() {
     if (!pkt.retain || got.has(topic) || !DEVICE_TOPICS.includes(topic)) return;
     got.add(topic);
     const s = payload.toString();
-    console.log(`[LAN-CLOUD] seed ${topic} ${s.slice(0, 80)}`);
+    console.log(`[LAN-CLOUD] seed ${topic}`);
     isDuplicate('l2c', topic, s);
     cloud.publish(topic, payload, { retain: true, qos: 0 });
   });
@@ -122,8 +120,8 @@ function subBoth() {
   seedCloudFromLan();
 }
 
-lan.on('connect', () => { lanOk = true; console.log(`[LAN-CLOUD] lan connected ${LAN_URL}`); subBoth(); });
-cloud.on('connect', () => { cloudOk = true; console.log(`[LAN-CLOUD] cloud connected ${CLOUD_URL}`); subBoth(); });
+lan.on('connect', () => { lanOk = true; console.log(`[LAN-CLOUD] lan connected ${new URL(LAN_URL).host}`); subBoth(); });
+cloud.on('connect', () => { cloudOk = true; console.log(`[LAN-CLOUD] cloud connected ${new URL(CLOUD_URL).host}`); subBoth(); });
 lan.on('offline', () => { lanOk = false; console.warn('[LAN-CLOUD] lan offline'); });
 cloud.on('offline', () => { cloudOk = false; console.warn('[LAN-CLOUD] cloud offline'); });
 lan.on('error', (e) => console.error('[LAN-CLOUD] lan err:', e.message));
@@ -133,4 +131,4 @@ lan.on('message', (topic, payload, pkt) => forwardPacket('->cloud', DEVICE_TOPIC
 cloud.on('message', (topic, payload, pkt) => forwardPacket('->lan', CONTROL_TOPICS, lan, lanOk, topic, payload, pkt));
 
 console.log(`[LAN-CLOUD] DEVICE_ID=${DEVICE_ID}`);
-console.log(`[LAN-CLOUD] bridging ${LAN_URL} (device->) <-> ${CLOUD_URL} (<-cmd)`);
+console.log(`[LAN-CLOUD] bridging ${new URL(LAN_URL).host} (device->) <-> ${new URL(CLOUD_URL).host} (<-cmd)`);

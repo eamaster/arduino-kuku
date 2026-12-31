@@ -9,10 +9,11 @@ const TEXT_DEC = new TextDecoder();
 
 /**
  * Encodes an MQTT remaining length field (1-4 bytes).
+ * Exported for telemetry.js and tests/kuku.mjs.
  * @param {number} len
  * @returns {number[]}
  */
-function encodeRemainingLength(len) {
+export function encodeRemainingLength(len) {
   const bytes = [];
   do {
     let digit = len % 128;
@@ -46,12 +47,6 @@ export function decodeRemainingLength(buf, offset) {
   }
 }
 
-/**
- * Appends two Uint8Arrays into a single buffer.
- * @param {Uint8Array} a
- * @param {Uint8Array} b
- * @returns {Uint8Array}
- */
 function concatBytes(a, b) {
   if (!a || a.length === 0) return b;
   if (!b || b.length === 0) return a;
@@ -63,8 +58,6 @@ function concatBytes(a, b) {
 
 /**
  * Parses zero or more complete MQTT packets from a byte stream buffer.
- * @param {Uint8Array} streamBuf
- * @returns {{ packets: Array<{ type: number, flags: number, body: Uint8Array }>, rest: Uint8Array }}
  */
 export function parseMqttPackets(streamBuf) {
   const packets = [];
@@ -85,12 +78,6 @@ export function parseMqttPackets(streamBuf) {
   return { packets, rest: streamBuf.subarray(offset) };
 }
 
-/**
- * Decodes an MQTT PUBLISH packet body into { topic, payloadStr }.
- * @param {Uint8Array} body
- * @param {number} flags
- * @returns {{ topic: string, payloadStr: string } | null}
- */
 function decodePublishBody(body, flags) {
   if (body.length < 2) return null;
   const topicLen = (body[0] << 8) | body[1];
@@ -98,9 +85,9 @@ function decodePublishBody(body, flags) {
   if (idx > body.length) return null;
   const topic = TEXT_DEC.decode(body.subarray(2, idx));
   const qos = (flags >> 1) & 0x03;
-  if (qos > 0) idx += 2; // skip packet identifier
+  if (qos > 0) idx += 2;
   const payloadStr = idx <= body.length ? TEXT_DEC.decode(body.subarray(idx)) : "";
-  return { topic, payloadStr };
+  return { topic, payloadStr, retain: Boolean(flags & 0x01) };
 }
 
 function makeClientId(prefix = "cf-kuku") {
@@ -112,8 +99,9 @@ function makeClientId(prefix = "cf-kuku") {
 
 /**
  * Builds an MQTT 3.1.1 CONNECT packet.
+ * Exported for telemetry.js.
  */
-function makeConnectPacket(clientId, username, password) {
+export function makeConnectPacket(clientId, username, password) {
   const idBytes = TEXT_ENC.encode(clientId);
 
   let flags = 0x02; // Clean session
@@ -129,10 +117,7 @@ function makeConnectPacket(clientId, username, password) {
     passBytes = TEXT_ENC.encode(password);
   }
 
-  // Variable header: Protocol "MQTT", Level 4, Flags, KeepAlive (60s)
   const varHeader = [0x00, 0x04, 0x4d, 0x51, 0x54, 0x54, 0x04, flags, 0x00, 0x3c];
-
-  // Payload: ClientId + [Username] + [Password]
   const payload = [idBytes.length >> 8, idBytes.length & 0xff, ...idBytes];
   if (userBytes) {
     payload.push(userBytes.length >> 8, userBytes.length & 0xff, ...userBytes);
@@ -145,11 +130,6 @@ function makeConnectPacket(clientId, username, password) {
   return new Uint8Array([0x10, ...encodeRemainingLength(remLen), ...varHeader, ...payload]);
 }
 
-/**
- * Builds an MQTT 3.1.1 SUBSCRIBE packet (QoS 0).
- * @param {number} packetId
- * @param {string[]} topicFilters
- */
 function makeSubscribePacket(packetId, topicFilters) {
   const payload = [packetId >> 8, packetId & 0xff];
   for (const filter of topicFilters) {
@@ -159,13 +139,9 @@ function makeSubscribePacket(packetId, topicFilters) {
   return new Uint8Array([0x82, ...encodeRemainingLength(payload.length), ...payload]);
 }
 
-/**
- * Builds an MQTT 3.1.1 PUBLISH packet (QoS 0).
- */
 function makePublishPacket(topic, payloadStr) {
   const topicBytes = TEXT_ENC.encode(topic);
   const msgBytes = TEXT_ENC.encode(payloadStr);
-
   const varHeader = [topicBytes.length >> 8, topicBytes.length & 0xff, ...topicBytes];
   const remLen = varHeader.length + msgBytes.length;
   return new Uint8Array([0x30, ...encodeRemainingLength(remLen), ...varHeader, ...msgBytes]);
@@ -183,19 +159,12 @@ function normalizeWsData(data) {
 
 /**
  * Connects once over WebSocket MQTT 3.1.1 and publishes 1..N payloads
- * with optional spacing so ESP-01 Serial2 never suffers back-to-back UART collision.
- *
- * @param {string} brokerWssUrl
- * @param {string} topic
- * @param {Array<string|object>|string|object} payloads
- * @param {object} [options]
- * @returns {Promise<{ ok: boolean, count: number, durationMs: number }>}
+ * with optional spacing so ESP-01 Serial2 never collides on bursts.
  */
 export async function publishMqttBatchWss(brokerWssUrl, topic, payloads, options = {}) {
   const list = Array.isArray(payloads) ? payloads : [payloads];
-  if (list.length === 0) {
-    return { ok: true, count: 0, durationMs: 0 };
-  }
+  if (list.length === 0) return { ok: true, count: 0, durationMs: 0 };
+
   const encodedPayloads = list.map((p) => (typeof p === "string" ? p : JSON.stringify(p)));
   const clientId = options.clientId || makeClientId("cf-pub");
   const gapMs = options.gapMs ?? 150;
@@ -249,8 +218,8 @@ export async function publishMqttBatchWss(brokerWssUrl, topic, payloads, options
           rxBuf = rest;
 
           for (const pkt of packets) {
-            if (pkt.type === 0x20) { // CONNACK
-              const rc = pkt.body.length >= 2 ? pkt.body[1] : 0;
+            if (pkt.type === 0x20) { // CONNACK (strict validation per origin/main)
+              const rc = pkt.body.length === 2 ? pkt.body[1] : 255;
               if (rc !== 0) {
                 fail(new Error(`MQTT broker rejected connection: code 0x${rc.toString(16)}`));
                 return;
@@ -277,7 +246,7 @@ export async function publishMqttBatchWss(brokerWssUrl, topic, payloads, options
 
       ws.onclose = () => {
         if (!settled) {
-          fail(new Error(`MQTT WebSocket closed before publish completed`));
+          fail(new Error("MQTT WebSocket closed before publish completed"));
         }
       };
     } catch (err) {
@@ -286,9 +255,6 @@ export async function publishMqttBatchWss(brokerWssUrl, topic, payloads, options
   });
 }
 
-/**
- * Single-message MQTT 3.1.1 WebSocket publisher (wraps publishMqttBatchWss).
- */
 export async function publishMqttWss(brokerWssUrl, topic, payload, options = {}) {
   return publishMqttBatchWss(brokerWssUrl, topic, [payload], { ...options, gapMs: 0 });
 }
@@ -296,13 +262,7 @@ export async function publishMqttWss(brokerWssUrl, topic, payload, options = {})
 /**
  * Connects over WebSocket MQTT 3.1.1, subscribes to `${topicPrefix}/${deviceId}/+`,
  * optionally sends a command (e.g. live status query), and collects retained + live
- * messages for up to `waitMs`, resolving early once ACK + telemetry arrive.
- *
- * @param {string} brokerWssUrl
- * @param {string} topicPrefix
- * @param {string} deviceId
- * @param {object} [options]
- * @returns {Promise<{ ok: boolean, online: boolean, status: object|null, telemetry: object|null, health: object|null, ack: object|null, events: Array<object>, durationMs: number }>}
+ * messages for up to `waitMs`.
  */
 export async function queryMqttSnapshot(brokerWssUrl, topicPrefix, deviceId, options = {}) {
   const clientId = options.clientId || makeClientId("cf-snap");
@@ -322,13 +282,7 @@ export async function queryMqttSnapshot(brokerWssUrl, topicPrefix, deviceId, opt
     let settled = false;
     let commandSent = false;
 
-    const state = {
-      status: null,
-      telemetry: null,
-      health: null,
-      ack: null,
-      events: []
-    };
+    const state = { status: null, telemetry: null, health: null, ack: null, events: [] };
 
     const cleanup = () => {
       clearTimeout(connectTimer);
@@ -384,27 +338,26 @@ export async function queryMqttSnapshot(brokerWssUrl, topicPrefix, deviceId, opt
           rxBuf = rest;
 
           for (const pkt of packets) {
-            if (pkt.type === 0x20) { // CONNACK
+            if (pkt.type === 0x20) {
               clearTimeout(connectTimer);
-              const rc = pkt.body.length >= 2 ? pkt.body[1] : 0;
+              const rc = pkt.body.length === 2 ? pkt.body[1] : 255;
               if (rc !== 0) {
                 fail(new Error(`MQTT broker rejected snapshot connection: code 0x${rc.toString(16)}`));
                 return;
               }
               ws.send(makeSubscribePacket(1, [subTopic]));
               collectTimer = setTimeout(finish, waitMs);
-            } else if (pkt.type === 0x90) { // SUBACK
+            } else if (pkt.type === 0x90) {
               if (cmdPayload && !commandSent) {
                 commandSent = true;
                 const payloadStr = typeof cmdPayload === "string" ? cmdPayload : JSON.stringify(cmdPayload);
-                // Small delay lets retained broker messages land before our live status ping
                 setTimeout(() => {
                   if (!settled && ws.readyState === 1) {
                     ws.send(makePublishPacket(cmdTopic, payloadStr));
                   }
                 }, 120);
               }
-            } else if (pkt.type === 0x30) { // PUBLISH
+            } else if (pkt.type === 0x30) {
               const decoded = decodePublishBody(pkt.body, pkt.flags);
               if (!decoded) continue;
               const channel = decoded.topic.split("/").pop();
@@ -416,28 +369,20 @@ export async function queryMqttSnapshot(brokerWssUrl, topicPrefix, deviceId, opt
                 continue;
               }
               const ts = new Date().toISOString();
-              if (channel === "status") {
-                state.status = data;
-              } else if (channel === "telemetry") {
-                state.telemetry = data;
-              } else if (channel === "health") {
-                state.health = data;
-              } else if (channel === "event") {
-                state.events.push({ ts, topic: channel, data });
-                if ((reqId && data.id === reqId) || data.status === true) {
+              if (channel === "status") state.status = data;
+              else if (channel === "telemetry") state.telemetry = data;
+              else if (channel === "health") state.health = data;
+              else if (channel === "event" && !decoded.retain) {
+                if ((reqId && data.id === reqId) || (!reqId && data.status === true)) {
                   state.ack = data;
                 }
               }
-              if (channel !== "event") {
-                state.events.push({ ts, topic: channel, data });
-              }
+              state.events.push({ ts, topic: channel, data });
 
-              // Early exit once requested status ACK + telemetry both arrived
               if (cmdPayload && state.ack && state.telemetry) {
                 setTimeout(finish, 80);
                 return;
               }
-              // Early exit if no command was sent and we received retained status + telemetry + health
               if (!cmdPayload && state.status && state.telemetry && state.health) {
                 setTimeout(finish, 120);
                 return;

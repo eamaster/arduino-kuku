@@ -20,7 +20,9 @@ TOPIC_PREFIX = "kuku"
 AI_MODEL = "@cf/meta/llama-3.3-70b-instruct-fp8-fast"
 AI_FALLBACK_MODEL = "@cf/meta/llama-3.1-8b-instruct-fp8"
 
-# Note: Set TELEGRAM_BOT_TOKEN securely via:
-#   npx wrangler secret put TELEGRAM_BOT_TOKEN
-# Or add it to a local .dev.vars file for development.
-
+# Optional production auth secrets (set via `npx wrangler secret put`):
+#   TELEGRAM_BOT_TOKEN
+#   TELEGRAM_WEBHOOK_SECRET
+#   TELEGRAM_CHAT_ID
+#   COMMAND_TOKEN
+#   MQTT_USER / MQTT_PASSWORD

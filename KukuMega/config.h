@@ -204,6 +204,11 @@
 
 // --- Sensors / Buzzer ------------------------------------------------
 #define LM35_PIN          A0       // LM35 Vout (5V supply), INTERNAL1V1 ref
+#define LM35_VREF_MV      1100.0f  // Nominal AVR INTERNAL1V1 bandgap (mV)
+#define LM35_ADC_STEPS    1024.0f  // AVR 10-bit ADC steps (ATmega1280 datasheet 26.7)
+#define TEMP_CAL_DECI_DEFAULT 0    // Default calibration offset in 0.1 C (EEPROM persisted)
+#define TEMP_CAL_DECI_MIN    -250  // -25.0 C min calibration offset
+#define TEMP_CAL_DECI_MAX     250  // +25.0 C max calibration offset
 #define BUZZER_PIN        22       // passive buzzer via tone() / Buzzer.h (schematic v3)
 #define BUZZER_ENABLED    1        // 1 = Buzzer.h on D22 (DFPlayer removed)
 #define CHIME_ON_FACE     1        // face-change chimes via Buzzer.h
@@ -244,3 +249,7 @@
 #define SOFT_WDT_ENABLED    1
 #define SOFT_WDT_TICKS      4         // x 8 s without kukuFeed() -> restart (24-32 s)
 #define SCAN_FRAME_TICKS    2         // waterfall frame every N x SCAN_LCD_MS (event "scan":"frame")
+
+#define NAV_CAUTION_MS       15000UL
+#define NAV_CLEAR_RUN_MS      3000UL
+#define NAV_MAX_RECOVERIES    3

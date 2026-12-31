@@ -14,12 +14,13 @@ if (fs.existsSync(cloudEnvPath)) {
   dotenv.config({ path: cloudEnvPath, override: false, quiet: true });
 }
 
-const MQTT_HOST = (process.env.MQTT_HOST || 'broker.emqx.io').trim();
+const MQTT_HOST = (process.env.MQTT_HOST || '127.0.0.1').trim();
 const MQTT_PORT = parseInt(process.env.MQTT_PORT || '1883', 10);
 const MQTT_URL = (process.env.MQTT_URL || `mqtt://${MQTT_HOST}:${MQTT_PORT}`).trim();
 const MQTT_USER = process.env.MQTT_USER ? process.env.MQTT_USER.trim() : undefined;
 const MQTT_PASSWORD = process.env.MQTT_PASSWORD || undefined;
-const MQTT_BIND = (process.env.MQTT_BIND || '0.0.0.0').trim();
+if (!MQTT_USER || !MQTT_PASSWORD) throw new Error('Configure MQTT_USER and MQTT_PASSWORD in the bridge environment.');
+const MQTT_BIND = (process.env.MQTT_BIND || '127.0.0.1').trim();
 
 const MQTT_CLOUD_URL = (process.env.MQTT_CLOUD_URL || '').trim();
 const MQTT_CLOUD_USER = process.env.MQTT_CLOUD_USER ? process.env.MQTT_CLOUD_USER.trim() : undefined;

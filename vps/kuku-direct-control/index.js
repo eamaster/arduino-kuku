@@ -1,14 +1,8 @@
 import { execFile } from "node:child_process";
-import { appendFileSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
 
-const BRIDGE = "/home/openclaw/kuku-bridge";
-const LOG_FILE = "/tmp/kuku-direct-control.log";
-
-function log(msg) {
-  try {
-    appendFileSync(LOG_FILE, `${new Date().toISOString()} ${msg}\n`, "utf8");
-  } catch {}
-}
+const BRIDGE = process.env.KUKU_BRIDGE_DIR || path.join(os.homedir(), "kuku-bridge");
 
 function normalizeCmd(raw) {
   if (!raw) return "";
@@ -46,7 +40,6 @@ const HELP_TEXT =
 
 function resolveRobotAction(text) {
   const s = normalizeCmd(text);
-  log(`resolveRobotAction text="${text}" -> norm="${s}"`);
   if (!s) return null;
 
   // Speed command: speed 200 / spd 180 / set speed 220
@@ -232,12 +225,10 @@ function runAction(action) {
     }
     execFile("bash", [action.script, ...action.args], { timeout: 20000 }, (err, stdout, stderr) => {
       if (err) {
-        log(`exec error: ${err.message}`);
-        resolve(`⚠️ ${action.label} error: ${stderr || err.message}`);
+        resolve(`⚠️ ${action.label} error: command failed`);
         return;
       }
       const out = String(stdout || "").trim();
-      log(`exec success: ${out}`);
       if (!out) {
         resolve(`✅ Robot command executed: ${action.label}`);
         return;
@@ -252,39 +243,15 @@ export default {
   name: "Kuku Robot Direct Fast-Path Control",
   description: "Direct zero-LLM fast-path for all Kuku robot chassis commands.",
   register(api) {
-    log("Plugin registered");
-    try {
-      api.on(
-        "before_dispatch",
-        async (event, ctx) => {
-          log(`before_dispatch: event=${JSON.stringify(event)} ctx=${JSON.stringify(ctx)}`);
-          const body = event?.content ?? event?.body ?? ctx?.bodyForAgent ?? ctx?.body ?? "";
-          const action = resolveRobotAction(body);
-          if (!action) return;
-          const result = await runAction(action);
-          return { handled: true, text: result };
-        },
-        { timeoutMs: 25000 }
-      );
-    } catch (e) {
-      log(`before_dispatch err: ${e.message}`);
-    }
-
-    try {
-      api.on(
-        "before_agent_reply",
-        async (event, ctx) => {
-          log(`before_agent_reply: event=${JSON.stringify(event)} ctx=${JSON.stringify(ctx)}`);
-          const body = event?.cleanedBody ?? event?.body ?? "";
-          const action = resolveRobotAction(body);
-          if (!action) return;
-          const result = await runAction(action);
-          return { handled: true, reply: { text: result } };
-        },
-        { timeoutMs: 25000, eligibleTriggers: ["user"] }
-      );
-    } catch (e) {
-      log(`before_agent_reply err: ${e.message}`);
-    }
+    api.registerCommand({
+      name: "kuku",
+      description: "Run an authorized Kuku robot command",
+      acceptsArgs: true,
+      requireAuth: true,
+      handler: async ctx => {
+        const action = resolveRobotAction(ctx.args || "help");
+        return { text: action ? await runAction(action) : "Unknown Kuku command." };
+      }
+    });
   }
 };

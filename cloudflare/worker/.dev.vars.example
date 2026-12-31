@@ -1,9 +1,9 @@
-# Cloudflare Worker local development secrets template
-# Copy this file to .dev.vars and fill in your real bot token
-# DO NOT commit .dev.vars to git!
-
-TELEGRAM_BOT_TOKEN="your_telegram_bot_token_here"
-DEVICE_ID="kuku-hbi1pql3a2a84p2k"
-MQTT_WSS_URL="wss://broker.emqx.io:8084/mqtt"
-CLOUDFLARE_ACCOUNT_ID="767ce92674d0bd477eef696c995faf16"
-
+# Copy to .dev.vars for local development. Use Wrangler secrets in production.
+DEVICE_ID=
+MQTT_WSS_URL=
+MQTT_USER=
+MQTT_PASSWORD=
+COMMAND_TOKEN=
+TELEGRAM_BOT_TOKEN=
+TELEGRAM_WEBHOOK_SECRET=
+TELEGRAM_CHAT_ID=

@@ -13,13 +13,13 @@ const mqtt = require('mqtt');
 const path = require('path');
 require('dotenv').config({ path: path.join(__dirname, '.env'), quiet: true });
 
-const HOST = (process.env.MQTT_HOST || 'broker.emqx.io').trim();
+const HOST = (process.env.MQTT_HOST || '127.0.0.1').trim();
 const PORT = parseInt(process.env.MQTT_PORT || '1883', 10);
 const USER = process.env.MQTT_USER || undefined;
 const PASS = process.env.MQTT_PASSWORD || process.env.MQTT_PASS || undefined;
 const DEVICE_ID = (process.env.DEVICE_ID || '').trim();
-if (!DEVICE_ID) {
-  console.error('DEVICE_ID missing in .env');
+if (!DEVICE_ID || !USER || !PASS) {
+  console.error('Configure DEVICE_ID, MQTT_USER and MQTT_PASSWORD in .env');
   process.exit(2);
 }
 
@@ -217,7 +217,7 @@ if (mode === 'emotion') {
   process.exit(1);
 }
 
-const c = mqtt.connect(`mqtt://${HOST}:${PORT}`, {
+const c = mqtt.connect(process.env.MQTT_URL || `mqtt://${HOST}:${PORT}`, {
   username: USER,
   password: PASS,
   clientId: `kuku-cli-${process.pid}-${Date.now().toString(36)}`,

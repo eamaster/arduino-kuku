@@ -70,7 +70,11 @@ export const HELP_TEXT =
   "• `say <text>` — Show speech bubble on Nokia 5110 LCD\n" +
   "• `happy`, `sad`, `thinking`, `angry`, `surprised`, `sleeping`, `neutral` — Set face emotion\n\n" +
   "🔹 *Telemetry & Status:*\n" +
-  "• `status` or `/status` — Read obstacle distance, cliff IR & drive status\n\n" +
+  "• `status` or `/status` — Read obstacle distance, cliff IR & drive status\n" +
+  "• `temp` — Sample calibrated LM35 temperature & light\n" +
+  "• `caltemp <C>` — Calibrate LM35 offset to actual thermometer °C (e.g. `caltemp 24.0`)\n" +
+  "• `temp offset <C>` — Set explicit LM35 offset °C (e.g. `temp offset -4.5`)\n" +
+  "• `temp reset` — Reset LM35 calibration offset to 0.0°C\n\n" +
   "🔹 *Wi-Fi Access Point:*\n" +
   "• `wifiscan` — Scan nearby 2.4 GHz Wi-Fi APs\n" +
   "• `wifi <ssid> [password]` — Switch robot AP (or `wifi reset` for default)";
@@ -249,6 +253,38 @@ export function resolveCommand(text) {
     return {
       payload: { v: 1, cmd: "robot", action: "status" },
       replyText: "📊 Querying robot telemetry & navigation state..."
+    };
+  }
+
+  // 13b. Temperature Query & Calibration (LM35 EEPROM-persisted offset)
+  if (s === "temp" || s === "temperature" || s === "read temp") {
+    return {
+      payload: { v: 1, cmd: "temp" },
+      replyText: "🌡️ Sampling calibrated LM35 temperature..."
+    };
+  }
+  if (s === "temp reset" || s === "caltemp reset" || s === "reset temp" || s === "reset temperature") {
+    return {
+      payload: { v: 1, cmd: "temp", reset: true },
+      replyText: "🌡️ Resetting LM35 temperature calibration offset to 0.0°C"
+    };
+  }
+  const tempOffMatch = s.match(/^(?:temp|caltemp|temperature)\s+offset\s+(-?\d+(?:\.\d+)?)$/);
+  if (tempOffMatch) {
+    const val = Math.max(-25, Math.min(25, parseFloat(tempOffMatch[1])));
+    const offsetDeci = Math.round(val * 10);
+    return {
+      payload: { v: 1, cmd: "temp", offsetDeci },
+      replyText: `🌡️ Setting LM35 calibration offset to ${(offsetDeci / 10).toFixed(1)}°C`
+    };
+  }
+  const tempCalMatch = s.match(/^(?:caltemp|temp\s+cal|calibrate\s+(?:temp|temperature)(?:\s+to)?)\s+(-?\d+(?:\.\d+)?)$/);
+  if (tempCalMatch) {
+    const val = Math.max(-10, Math.min(60, parseFloat(tempCalMatch[1])));
+    const actualDeci = Math.round(val * 10);
+    return {
+      payload: { v: 1, cmd: "temp", actualDeci },
+      replyText: `🌡️ Calibrating LM35 to actual ${(actualDeci / 10).toFixed(1)}°C (saved to EEPROM)`
     };
   }
 

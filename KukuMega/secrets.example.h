@@ -14,15 +14,9 @@
 #define WIFI_PASSWORD  "Your_WiFi_Password"
 
 // ----- MQTT Broker -----
-// Supported plain-TCP (port 1883) topologies for ESP-01 AT firmware:
-//   Option A (Direct Public Broker, PC-independent): "broker.emqx.io" (user/password "")
-//   Option B (Self-hosted Mosquitto on VPS):         "mqtt.example.com"
-//   Option C (Local LAN Broker via `npm run broker`): "192.168.1.x" (reserve DHCP lease)
-// Note: ATmega1280 + ESP-AT does NOT support TLS 1.3/SNI on port 8883.
-#define MQTT_HOST      "broker.emqx.io"
+// Use a credential-protected broker on an isolated LAN. The ESP uses plain TCP.
+#define MQTT_HOST      "mqtt.lan"
 #define MQTT_PORT      1883
-
-// Leave empty string "" when using an anonymous broker such as broker.emqx.io.
 #define MQTT_USER      ""
 #define MQTT_PASSWORD  ""
 
@@ -33,7 +27,7 @@
 //   kuku/<DEVICE_ID>/event
 //   kuku/<DEVICE_ID>/telemetry
 //   kuku/<DEVICE_ID>/health
-// Use a non-guessable lowercase slug (e.g. "kuku-<random>") on public brokers!
+// Match the identifier configured on your controller.
 #define DEVICE_ID      "mega1280-kuku-01"
 
 // MQTT Client ID for the Mega's TCP session on the broker.

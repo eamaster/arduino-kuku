@@ -9,6 +9,7 @@
 //   - HW-201 downward IR (D23, active-LOW = ground reflection) via IrProx
 // =====================================================================
 #pragma once
+#include "NavigationGuard.h"
 
 #include <Arduino.h>
 #include "config.h"
@@ -111,12 +112,13 @@ public:
             touchManual_();
             return;
         }
+        if (m == RobotMode::AUTO && mode_ == m) return;
+        guard_ = NavigationGuard();
         RobotMode prev = mode_;
         mode_ = m;
         enabled_ = (m == RobotMode::AUTO);
         benchIgnoreCliff_ = false;
         manualUntil_ = 0;
-        pendingManualMs_ = 0;
         tcrtCliffCnt_ = 0;
 
         if (m == RobotMode::OFF) {
@@ -132,6 +134,7 @@ public:
             }
         } else if (m == RobotMode::AUTO) {
             motors_.ensureBegun();
+            motors_.stop();
             motors_.setSpeed(MOTOR_SPEED_DEFAULT);
             motors_.forceEnable();
             servoCenter(240); // align horn to FRONT before cruising
@@ -146,8 +149,7 @@ public:
 #endif
                 maybeCliffEvt_();
             } else {
-                st_ = NavState::DRIVE;
-                motors_.forward();
+                if (!resumeDrive_()) return;
                 reportProblem(Emotion::HAPPY, "AUTO MODE ON|Cruising FWD|Radar Active", 2);
 #if DEBUG_ENABLED
                 Serial.print(F("[NAV] mode AUTO -> DRIVE irGroundArmed="));
@@ -193,7 +195,6 @@ public:
             motors_.stop();
             st_ = NavState::IDLE;
             manualUntil_ = 0;
-            pendingManualMs_ = 0;
             lastManualAction_[0] = 0;
             servoCenter(200);
             reportProblem(Emotion::NEUTRAL, "MANUAL STOP|Motors idle", 2);
@@ -203,7 +204,6 @@ public:
         if (!strcmp(action, "center") || !strcmp(action, "front")) {
             motors_.stop();
             manualUntil_ = 0;
-            pendingManualMs_ = 0;
 #if SERVO_CONTINUOUS
             if (servoCmd_ == SERVO_ANGLE_CENTER) {
                 // Physical confirmation nudge when already at center:
@@ -223,14 +223,12 @@ public:
         if (!strcmp(action, "scan")) {
             motors_.stop();
             manualUntil_ = 0;
-            pendingManualMs_ = 0;
             lookAroundScan_("user");
             return true;
         }
         if (!strcmp(action, "span")) {
             motors_.stop();
             manualUntil_ = 0;
-            pendingManualMs_ = 0;
             forceIdlePan();
             return true;
         }
@@ -247,7 +245,6 @@ public:
                 motors_.stop();
                 st_ = NavState::IDLE;
                 manualUntil_ = 0;
-                pendingManualMs_ = 0;
                 clearManualDriveIgnore_();
                 reportProblem(Emotion::SURPRISED, "HOLE AT BOTTOM|Cannot go FWD|Backing away!", 3, true);
 #if DEBUG_ENABLED
@@ -276,10 +273,8 @@ public:
             }
 
             st_ = NavState::MANUAL_MOVE;
-            manualKickMs_ = millis();
-            pendingManualMs_ = dur; // latched in loop() after any blocking MQTT ACK publish
-            manualUntil_ = 0;
-            lastManualKick_ = manualKickMs_;
+            lastManualKick_ = millis();
+            manualUntil_ = lastManualKick_ + dur;
             strncpy(lastManualAction_, action, sizeof(lastManualAction_) - 1);
             lastManualAction_[sizeof(lastManualAction_) - 1] = 0;
 #if DEBUG_ENABLED
@@ -383,6 +378,12 @@ public:
         Serial.println(F("[NAV] FORCE servo pan done"));
     }
 
+    bool acceptAdvice(bool cautious) {
+        if (!enabled_ || st_ != NavState::DRIVE || isHoleOrSpaceAtBottom()) return false;
+        if (cautious) guard_.caution(millis());
+        return true;
+    }
+
     bool enabled() const { return mode_ == RobotMode::AUTO; }
     bool isActive() const { return mode_ != RobotMode::OFF; }
     NavState state() const { return st_; }
@@ -471,20 +472,6 @@ public:
         uint32_t now = millis();
 
         if (mode_ == RobotMode::MANUAL) {
-            // Latch manual move deadline AFTER any blocking AT+CIPSEND ACK publish
-            // so ESP-01 TX latency never swallows the wheel drive window.
-            if (st_ == NavState::MANUAL_MOVE && pendingManualMs_ > 0) {
-                uint32_t elapsed = now - manualKickMs_;
-                if (elapsed + 350UL < pendingManualMs_) {
-                    manualUntil_ = manualKickMs_ + pendingManualMs_;
-                } else {
-                    // CIPSEND consumed most of a short burst: guarantee visible post-ACK roll
-                    manualUntil_ = now + max((uint16_t)400, (uint16_t)(pendingManualMs_ / 2));
-                }
-                pendingManualMs_ = 0;
-                touchManual_();
-            }
-
 #if MANUAL_TIMEOUT_MS > 0
             if (now - lastManualCmd_ >= MANUAL_TIMEOUT_MS) {
 #if DEBUG_ENABLED
@@ -495,7 +482,7 @@ public:
             }
 #endif
 
-            if (st_ == NavState::MANUAL_MOVE && manualUntil_ != 0 &&
+            if (st_ == NavState::MANUAL_MOVE &&
                 (int32_t)(now - manualUntil_) >= 0) {
                 motors_.stop();
                 st_ = NavState::IDLE;
@@ -517,7 +504,6 @@ public:
                 motors_.stop();
                 st_ = NavState::IDLE;
                 manualUntil_ = 0;
-                pendingManualMs_ = 0;
                 clearManualDriveIgnore_();
                 lastManualAction_[0] = 0;
                 reportProblem(Emotion::SURPRISED, "HOLE DETECTED!|Stopping &|Backing away...", 3, true);
@@ -572,14 +558,6 @@ public:
                     logMotor_("HOLD cliff (retrig)");
                 }
             }
-        } else if (st_ == NavState::CLIFF_HOLD) {
-#if DEBUG_ENABLED
-            Serial.println(F("[NAV] CLIFF/HOLE clear -> DRIVE"));
-#endif
-            motors_.forward();
-            st_ = NavState::DRIVE;
-            reportProblem(Emotion::HAPPY, "GROUND CLEAR!|Cruising FWD", 2);
-            logMotor_("FWD cliff clear");
         }
 
         switch (st_) {
@@ -589,7 +567,7 @@ public:
         case NavState::DRIVE: {
             uint16_t d = pingCm();
             distC_ = d;
-            if (d > 0 && d < US_OBSTACLE_CM) {
+            if (guard_.needsScan(d, millis())) {
 #if DEBUG_ENABLED
                 Serial.print(F("[NAV] US obstacle cm="));
                 Serial.print(d);
@@ -630,9 +608,12 @@ public:
 
         case NavState::DECIDE:
             if ((int32_t)(now - stateUntil_) < 0) break;
-            if (distL_ == 0) distL_ = US_MAX_CM;
-            if (distR_ == 0) distR_ = US_MAX_CM;
-            if (distC_ == 0) distC_ = US_MAX_CM;
+            if (!distC_ || !guard_.allowRecovery(now) ||
+                (distC_ < US_CLEAR_CM && !distL_ && !distR_)) {
+                setMode(RobotMode::OFF);
+                reportProblem(Emotion::SAD, "CHECK PATH|Range or escape|limit reached", 4, true);
+                break;
+            }
             {
                 const bool cClear = (distC_ >= US_CLEAR_CM);
                 const bool lClear = (distL_ >= US_CLEAR_CM);
@@ -653,9 +634,13 @@ public:
                 if (cClear) {
                     // Path ahead is clear! Cruise forward.
                     motors_.forward();
+                    guard_.startDrive(millis());
                     st_ = NavState::DRIVE;
                     reportProblem(Emotion::HAPPY, "PATH IS CLEAR!|Cruising FWD", 2);
                     logMotor_("FWD clear");
+                } else if (!lClear && !rClear && (!distL_ || !distR_)) {
+                    setMode(RobotMode::OFF);
+                    reportProblem(Emotion::SAD, "CHECK RANGE|Side echo lost", 4, true);
                 } else if (!lClear && !rClear) {
                     // Front and both sides obstructed: reverse away.
                     motors_.backward();
@@ -707,8 +692,7 @@ public:
                     logMotor_("HOLD after turn: hole present");
                 } else {
                     cliffTurnPending_ = false;
-                    motors_.forward();
-                    st_ = NavState::DRIVE;
+                    if (!resumeDrive_()) break;
                     sayHappy();
                     reportProblem(Emotion::HAPPY, "CRUISING AHEAD|Path is clear", 2);
                     logMotor_("FWD after turn");
@@ -759,8 +743,7 @@ public:
             if (!isHoleOrSpaceAtBottom()) {
                 cliffEscapeTries_ = 0;
                 if (mode_ == RobotMode::AUTO) {
-                    st_ = NavState::DRIVE;
-                    motors_.forward();
+                    if (!resumeDrive_()) break;
                     reportProblem(Emotion::HAPPY, "GROUND CLEAR!|Cruising FWD", 2);
                     logMotor_("FWD ground cleared");
                 } else {
@@ -772,6 +755,27 @@ public:
     }
 
 private:
+    NavigationGuard guard_;
+
+    // The previous range belongs to the old heading after a turn.
+    bool resumeDrive_() {
+        motors_.stop();
+        distC_ = pingCm();
+        const uint32_t now = millis();
+        if (isHoleOrSpaceAtBottom()) {
+            st_ = NavState::CLIFF_HOLD;
+            return false;
+        }
+        if (guard_.needsScan(distC_, now)) {
+            st_ = NavState::STOPPED;
+            stateUntil_ = now;
+            return false;
+        }
+        guard_.startDrive(now);
+        st_ = NavState::DRIVE;
+        motors_.forward();
+        return true;
+    }
     static void settleMs_(uint32_t ms) {
         uint32_t t0 = millis();
         while ((uint32_t)(millis() - t0) < ms) {
@@ -1001,8 +1005,6 @@ private:
     uint8_t       tcrtCliffCnt_ = 0;
     uint16_t      distC_, distL_, distR_;
     uint32_t      stateUntil_, lastTick_, lastPhrase_;
-    uint32_t      manualKickMs_ = 0;
-    uint16_t      pendingManualMs_ = 0;
     uint32_t      manualUntil_ = 0;
     uint32_t      lastManualCmd_ = 0;
     uint32_t      lastManualKick_ = 0;

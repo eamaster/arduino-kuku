@@ -20,14 +20,14 @@ const T = topics(DEVICE_ID);
 
 function printUsage(exitCode = 0) {
   console.log(`
-Kuku Host CLI (Device: ${DEVICE_ID} | Broker: ${MQTT_URL})
+Kuku Host CLI (Device: ${DEVICE_ID} | Broker: ${new URL(MQTT_URL).host})
 
 Usage:
   node send.js <emotion> [ttl_secs]
   node send.js emotion <name> [ttl_secs]
   node send.js say "<text>" [secs]
   node send.js robot <on|off|auto|manual|status|${ROBOT_ACTIONS.join('|')}> [speed N] [ms N]
-  node send.js temp
+  node send.js temp [cal <actualC>|offset <offsetC>|reset]
   node send.js light
   node send.js buzz [freq_hz] [ms]
   node send.js alert <tempC>
@@ -61,12 +61,12 @@ if (sub === 'watch') {
     clean: true,
   });
   client.on('connect', () => {
-    console.log(`[WATCH] Connected to ${MQTT_URL} — subscribed to ${T.all} (Ctrl+C to stop)`);
+    console.log(`[WATCH] Connected to ${new URL(MQTT_URL).host} — subscribed to ${T.all} (Ctrl+C to stop)`);
     client.subscribe(T.all);
   });
   client.on('message', (topic, msg, pkt) => {
     const tag = pkt.retain ? ' [retained]' : '';
-    console.log(`[${new Date().toISOString()}] ${topic}${tag}: ${msg.toString()}`);
+    console.log(`[${new Date().toISOString()}] ${topic}${tag}: ${topic === T.command ? "[command]" : msg.toString()}`);
   });
   client.on('error', (err) => console.error('[WATCH] MQTT error:', err.message));
   return;
@@ -130,6 +130,20 @@ if (sub === 'emotion') {
   }
 } else if (sub === 'temp') {
   payload = { v: CMD_VERSION, id: reqId, cmd: 'temp' };
+  const tMode = (args[1] || '').toLowerCase();
+  if (tMode === 'reset') {
+    payload.reset = true;
+  } else if (tMode === 'cal' && args[2] != null) {
+    const actual = parseFloat(args[2]);
+    if (Number.isNaN(actual) || actual < -10 || actual > 60) printUsage(1);
+    payload.actualDeci = Math.round(actual * 10);
+  } else if (tMode === 'offset' && args[2] != null) {
+    const off = parseFloat(args[2]);
+    if (Number.isNaN(off) || off < -25 || off > 25) printUsage(1);
+    payload.offsetDeci = Math.round(off * 10);
+  } else if (args[1] != null) {
+    printUsage(1);
+  }
 } else if (sub === 'light') {
   payload = { v: CMD_VERSION, id: reqId, cmd: 'light' };
 } else if (sub === 'buzz') {
@@ -196,11 +210,11 @@ if (sub === 'emotion') {
 
 const rawJson = JSON.stringify(payload);
 if (Buffer.byteLength(rawJson, 'utf8') > CMD_MAX_BYTES) {
-  console.error(`Command exceeds ${CMD_MAX_BYTES}-byte firmware limit (${Buffer.byteLength(rawJson, 'utf8')} bytes): ${rawJson}`);
+  console.error(`Command exceeds ${CMD_MAX_BYTES}-byte firmware limit (${Buffer.byteLength(rawJson, 'utf8')} bytes)`);
   process.exit(1);
 }
 
-console.log(`Connecting to ${MQTT_URL} (Device: ${DEVICE_ID})...`);
+console.log(`Connecting to ${new URL(MQTT_URL).host} (Device: ${DEVICE_ID})...`);
 const client = mqtt.connect(MQTT_URL, {
   username: MQTT_USER,
   password: MQTT_PASSWORD,
@@ -234,7 +248,7 @@ client.on('connect', () => {
       return;
     }
     setTimeout(() => {
-      console.log(`Publishing -> ${T.command}: ${rawJson}`);
+      console.log(`Publishing -> ${T.command}`);
       if (payload.cmd === 'health' && payload.test === 'espreset') {
         client.publish(T.command, rawJson, { qos: 1, retain: false }, () => {
           console.log('ESP reset sent (device will drop and reconnect in ~10-15s).');

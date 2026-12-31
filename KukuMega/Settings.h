@@ -10,7 +10,7 @@
 
 #define EEPROM_SETTINGS_ADDR  0x10
 #define SETTINGS_MAGIC        0x4B55      // "KU"
-#define SETTINGS_VERSION      3     // v3: ground-IR; force irReact=0 (no laugh)
+#define SETTINGS_VERSION      4     // v4: adds EEPROM-persisted LM35 tempCalDeciC
 
 #define EEPROM_WIFI_ADDR      0x40
 #define WIFI_CREDS_MAGIC      0x5749      // "WI"
@@ -25,8 +25,11 @@ struct KukuSettings {
     uint8_t irOn;            // 0/1 proximity sensor enabled
     uint8_t irSens;          // 1..6 (lower = more sensitive)
     uint8_t irReact;         // 0/1 optional cliff-edge face (NOT floor laugh)
+    // v4
+    int16_t tempCalDeciC;    // LM35 calibration offset in 0.1 C (-250..+250)
 };
 static const uint8_t SETTINGS_V1_SIZE = 4;
+static const uint8_t SETTINGS_V3_SIZE = 7;
 
 struct KukuWifiCreds {
     char ssid[33];
@@ -64,9 +67,9 @@ static void eepromWriteBlock(uint16_t addr, uint16_t magic, uint8_t ver, const u
 static bool settingsLoad(KukuSettings& s) {
     uint16_t magic = EEPROM.read(EEPROM_SETTINGS_ADDR) | (EEPROM.read(EEPROM_SETTINGS_ADDR + 1) << 8);
     uint8_t ver = EEPROM.read(EEPROM_SETTINGS_ADDR + 2);
-    if (magic != SETTINGS_MAGIC || (ver != 1 && ver != 2 && ver != SETTINGS_VERSION)) return false;
-    KukuSettings t = s;                               // v1: IR fields keep caller defaults
-    uint8_t n = (ver == 1) ? SETTINGS_V1_SIZE : sizeof(t);
+    if (magic != SETTINGS_MAGIC || (ver < 1 || ver > SETTINGS_VERSION)) return false;
+    KukuSettings t = s;                               // v1/v3: newer fields keep caller defaults
+    uint8_t n = (ver == 1) ? SETTINGS_V1_SIZE : ((ver <= 3) ? SETTINGS_V3_SIZE : (uint8_t)sizeof(t));
     uint8_t* p = (uint8_t*)&t;
     for (uint8_t i = 0; i < n; i++) p[i] = EEPROM.read(EEPROM_SETTINGS_ADDR + 3 + i);
     if (settingsCrc8(p, n) != EEPROM.read(EEPROM_SETTINGS_ADDR + 3 + n)) return false;
@@ -74,6 +77,7 @@ static bool settingsLoad(KukuSettings& s) {
     if (t.irOn > 1 || t.irSens < 1 || t.irSens > 6 || t.irReact > 1) { t.irOn = s.irOn; t.irSens = s.irSens; t.irReact = s.irReact; }
     // v3: D23 is under-chassis ground/cliff — never restore legacy proximity "laugh" react.
     if (ver < 3) t.irReact = 0;
+    if (ver < 4 || t.tempCalDeciC < -250 || t.tempCalDeciC > 250) t.tempCalDeciC = s.tempCalDeciC;
     s = t;
     return true;
 }
